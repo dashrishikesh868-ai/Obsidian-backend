@@ -21,7 +21,13 @@ export function createApp(): Express {
   app.use(helmet());
   app.use(
     cors({
-      origin: [env.ALLOWED_ORIGIN, 'http://localhost:3000', 'http://127.0.0.1:3000'],
+      origin: [
+        env.ALLOWED_ORIGIN,
+        'http://localhost:5173',
+        'http://127.0.0.1:5173',
+        'http://localhost:3000',
+        'http://127.0.0.1:3000',
+      ],
       credentials: true,
       methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
       allowedHeaders: ['Content-Type', 'Authorization', 'x-mock-user-id', 'x-mock-user-email', 'x-mock-user-name'],

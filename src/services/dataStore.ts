@@ -15,6 +15,25 @@ const memProducts: Map<string, ProductRecord> = new Map();
 const memOrders: Map<string, OrderRecord> = new Map();
 const memDeployments: Map<string, DeploymentRecord> = new Map();
 
+function handleSupabaseError(action: string, error: any): boolean {
+  const msg = String(error?.message || '').toLowerCase();
+  if (
+    msg.includes('schema cache') ||
+    msg.includes('relation') ||
+    msg.includes('does not exist') ||
+    msg.includes('column') ||
+    error?.code === '42P01' ||
+    error?.code === 'PGRST204' ||
+    error?.code === 'PGRST205'
+  ) {
+    console.warn(
+      `⚠️  Supabase tables not initialized for ${action}. Falling back to in-memory store.\n   👉 Please execute database/schema.sql in your Supabase SQL Editor (https://supabase.com/dashboard/project/vrgendezcvpzjuhcuhfo/sql)!`
+    );
+    return true;
+  }
+  return false;
+}
+
 export const dataStore = {
   // --------------------------------------------------------------------------
   // USER OPERATIONS
@@ -26,24 +45,35 @@ export const dataStore = {
     avatar_url?: string | null;
   }): Promise<UserRecord> {
     if (isLiveSupabaseConfigured()) {
-      const client = getSupabaseClient();
-      const { data, error } = await client
-        .from('users')
-        .upsert(
-          {
-            auth0_sub: user.auth0_sub,
-            email: user.email,
-            full_name: user.full_name || null,
-            avatar_url: user.avatar_url || null,
-            updated_at: new Date().toISOString(),
-          },
-          { onConflict: 'auth0_sub' }
-        )
-        .select()
-        .single();
+      try {
+        const client = getSupabaseClient();
+        const { data, error } = await client
+          .from('users')
+          .upsert(
+            {
+              auth0_sub: user.auth0_sub,
+              email: user.email,
+              full_name: user.full_name || null,
+              avatar_url: user.avatar_url || null,
+              updated_at: new Date().toISOString(),
+            },
+            { onConflict: 'auth0_sub' }
+          )
+          .select()
+          .single();
 
-      if (error) throw new Error(`Supabase user upsert error: ${error.message}`);
-      return data as UserRecord;
+        if (error) {
+          if (!handleSupabaseError('users.upsert', error)) {
+            throw new Error(`Supabase user upsert error: ${error.message}`);
+          }
+        } else if (data) {
+          return data as UserRecord;
+        }
+      } catch (err: any) {
+        if (!handleSupabaseError('users.upsert', err)) {
+          throw err;
+        }
+      }
     }
 
     // In-Memory Fallback

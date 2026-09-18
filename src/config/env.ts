@@ -17,6 +17,8 @@ const envSchema = z.object({
   // Supabase Configuration
   SUPABASE_URL: z.string().url().default('https://sample-project.supabase.co'),
   SUPABASE_SERVICE_ROLE_KEY: z.string().default('sample_service_role_key'),
+  SUPABASE_PUBLISHABLE_KEY: z.string().optional(),
+  SUPABASE_JWT_SECRET: z.string().optional(),
   SUPABASE_STORAGE_BUCKET: z.string().default('storefront-assets'),
 
   // Vercel Deployment Integration

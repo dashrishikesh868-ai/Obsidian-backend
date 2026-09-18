@@ -16,6 +16,9 @@ export function getSupabaseClient(): SupabaseClient {
 }
 
 export const isLiveSupabaseConfigured = (): boolean => {
+  if (process.env.NODE_ENV === 'test' || env.NODE_ENV === 'test') {
+    return false;
+  }
   return (
     Boolean(env.SUPABASE_URL) &&
     !env.SUPABASE_URL.includes('sample-project') &&
