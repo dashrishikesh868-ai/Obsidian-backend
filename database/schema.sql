@@ -20,7 +20,7 @@ $$ LANGUAGE plpgsql;
 -- ------------------------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS public.users (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    auth0_sub VARCHAR(255) UNIQUE NOT NULL,
+    auth0_sub VARCHAR(255) UNIQUE,
     email VARCHAR(255) NOT NULL,
     full_name VARCHAR(255),
     avatar_url TEXT,
@@ -36,7 +36,10 @@ ALTER TABLE public.users ADD COLUMN IF NOT EXISTS avatar_url TEXT;
 ALTER TABLE public.users ADD COLUMN IF NOT EXISTS created_at TIMESTAMPTZ DEFAULT NOW();
 ALTER TABLE public.users ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ DEFAULT NOW();
 
--- Ensure unique constraint on auth0_sub
+-- Make auth0_sub nullable for Supabase Auth users
+ALTER TABLE public.users ALTER COLUMN auth0_sub DROP NOT NULL;
+
+-- Unique constraint on auth0_sub if present
 DO $$
 BEGIN
     IF NOT EXISTS (
@@ -208,7 +211,35 @@ CREATE INDEX IF NOT EXISTS idx_deployments_store_id ON public.deployments(store_
 CREATE INDEX IF NOT EXISTS idx_deployments_status ON public.deployments(status);
 
 -- ------------------------------------------------------------------------------
--- 6. ROW LEVEL SECURITY (RLS) POLICIES
+-- 6. AUTOMATIC SUPABASE AUTH PROFILE SYNC TRIGGER
+-- ------------------------------------------------------------------------------
+CREATE OR REPLACE FUNCTION public.handle_new_user()
+RETURNS TRIGGER AS $$
+BEGIN
+    INSERT INTO public.users (id, email, full_name, avatar_url)
+    VALUES (
+        NEW.id,
+        NEW.email,
+        COALESCE(NEW.raw_user_meta_data->>'full_name', NEW.raw_user_meta_data->>'name'),
+        NEW.raw_user_meta_data->>'avatar_url'
+    )
+    ON CONFLICT (id) DO UPDATE SET
+        email = EXCLUDED.email,
+        full_name = COALESCE(EXCLUDED.full_name, public.users.full_name),
+        avatar_url = COALESCE(EXCLUDED.avatar_url, public.users.avatar_url),
+        updated_at = NOW();
+    RETURN NEW;
+END;
+$$ LANGUAGE plpgsql SECURITY DEFINER;
+
+-- Trigger execution whenever a user signs up via Supabase Auth
+DROP TRIGGER IF EXISTS on_auth_user_created ON auth.users;
+CREATE TRIGGER on_auth_user_created
+    AFTER INSERT OR UPDATE ON auth.users
+    FOR EACH ROW EXECUTE FUNCTION public.handle_new_user();
+
+-- ------------------------------------------------------------------------------
+-- 7. ROW LEVEL SECURITY (RLS) POLICIES
 -- ------------------------------------------------------------------------------
 ALTER TABLE public.users ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.stores ENABLE ROW LEVEL SECURITY;
@@ -216,18 +247,87 @@ ALTER TABLE public.products ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.orders ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.deployments ENABLE ROW LEVEL SECURITY;
 
--- Idempotent policy creation (drop if existing first)
+-- 7.1 USERS POLICIES
 DROP POLICY IF EXISTS "Service role full access on users" ON public.users;
 CREATE POLICY "Service role full access on users" ON public.users FOR ALL USING (true);
 
+DROP POLICY IF EXISTS "Users can view own profile" ON public.users;
+CREATE POLICY "Users can view own profile" ON public.users
+    FOR SELECT TO authenticated USING (id = auth.uid());
+
+DROP POLICY IF EXISTS "Users can update own profile" ON public.users;
+CREATE POLICY "Users can update own profile" ON public.users
+    FOR UPDATE TO authenticated USING (id = auth.uid()) WITH CHECK (id = auth.uid());
+
+-- 7.2 STORES POLICIES
 DROP POLICY IF EXISTS "Service role full access on stores" ON public.stores;
 CREATE POLICY "Service role full access on stores" ON public.stores FOR ALL USING (true);
 
+DROP POLICY IF EXISTS "Users can view own stores" ON public.stores;
+CREATE POLICY "Users can view own stores" ON public.stores
+    FOR SELECT TO authenticated USING (user_id = auth.uid());
+
+DROP POLICY IF EXISTS "Users can insert own stores" ON public.stores;
+CREATE POLICY "Users can insert own stores" ON public.stores
+    FOR INSERT TO authenticated WITH CHECK (user_id = auth.uid());
+
+DROP POLICY IF EXISTS "Users can update own stores" ON public.stores;
+CREATE POLICY "Users can update own stores" ON public.stores
+    FOR UPDATE TO authenticated USING (user_id = auth.uid()) WITH CHECK (user_id = auth.uid());
+
+DROP POLICY IF EXISTS "Users can delete own stores" ON public.stores;
+CREATE POLICY "Users can delete own stores" ON public.stores
+    FOR DELETE TO authenticated USING (user_id = auth.uid());
+
+DROP POLICY IF EXISTS "Public can view stores" ON public.stores;
+CREATE POLICY "Public can view stores" ON public.stores
+    FOR SELECT TO anon USING (true);
+
+-- 7.3 PRODUCTS POLICIES
 DROP POLICY IF EXISTS "Service role full access on products" ON public.products;
 CREATE POLICY "Service role full access on products" ON public.products FOR ALL USING (true);
 
+DROP POLICY IF EXISTS "Store owners can manage products" ON public.products;
+CREATE POLICY "Store owners can manage products" ON public.products
+    FOR ALL TO authenticated
+    USING (EXISTS (
+        SELECT 1 FROM public.stores
+        WHERE stores.id = products.store_id AND stores.user_id = auth.uid()
+    ))
+    WITH CHECK (EXISTS (
+        SELECT 1 FROM public.stores
+        WHERE stores.id = products.store_id AND stores.user_id = auth.uid()
+    ));
+
+DROP POLICY IF EXISTS "Public can view active products" ON public.products;
+CREATE POLICY "Public can view active products" ON public.products
+    FOR SELECT TO anon USING (status = 'active');
+
+-- 7.4 ORDERS POLICIES
 DROP POLICY IF EXISTS "Service role full access on orders" ON public.orders;
 CREATE POLICY "Service role full access on orders" ON public.orders FOR ALL USING (true);
 
+DROP POLICY IF EXISTS "Store owners can view orders" ON public.orders;
+CREATE POLICY "Store owners can view orders" ON public.orders
+    FOR SELECT TO authenticated
+    USING (EXISTS (
+        SELECT 1 FROM public.stores
+        WHERE stores.id = orders.store_id AND stores.user_id = auth.uid()
+    ));
+
+DROP POLICY IF EXISTS "Public can place orders" ON public.orders;
+CREATE POLICY "Public can place orders" ON public.orders
+    FOR INSERT TO anon, authenticated WITH CHECK (true);
+
+-- 7.5 DEPLOYMENTS POLICIES
 DROP POLICY IF EXISTS "Service role full access on deployments" ON public.deployments;
 CREATE POLICY "Service role full access on deployments" ON public.deployments FOR ALL USING (true);
+
+DROP POLICY IF EXISTS "Store owners can view deployments" ON public.deployments;
+CREATE POLICY "Store owners can view deployments" ON public.deployments
+    FOR SELECT TO authenticated
+    USING (EXISTS (
+        SELECT 1 FROM public.stores
+        WHERE stores.id = deployments.store_id AND stores.user_id = auth.uid()
+    ));
+

@@ -1,32 +1,8 @@
 import { Response, NextFunction } from 'express';
-import jwt from 'jsonwebtoken';
-import jwksRsa from 'jwks-rsa';
 import { env } from '../config/env.js';
 import { AuthenticatedRequest } from '../types/index.js';
 import { dataStore } from '../services/dataStore.js';
-
-// Setup JWKS client for Auth0 RS256 token verification
-const jwksClient = jwksRsa({
-  jwksUri: `https://${env.AUTH0_DOMAIN}/.well-known/jwks.json`,
-  cache: true,
-  rateLimit: true,
-  jwksRequestsPerMinute: 10,
-});
-
-function getKey(header: jwt.JwtHeader, callback: jwt.SigningKeyCallback) {
-  if (!header.kid) {
-    callback(new Error('JWT kid header missing'));
-    return;
-  }
-  jwksClient.getSigningKey(header.kid, (err, key) => {
-    if (err) {
-      callback(err);
-      return;
-    }
-    const signingKey = key?.getPublicKey();
-    callback(null, signingKey);
-  });
-}
+import { getSupabaseClient, isLiveSupabaseConfigured } from '../services/supabase.js';
 
 export const requireAuth = async (
   req: AuthenticatedRequest,
@@ -43,23 +19,23 @@ export const requireAuth = async (
     (req.headers['x-mock-user-id'] ||
       (authHeader && authHeader.startsWith('Bearer dev-mock-')))
   ) {
-    const mockSub =
+    const mockUserId =
       (req.headers['x-mock-user-id'] as string) ||
       authHeader?.replace('Bearer dev-mock-', '') ||
-      'auth0|dev-test-user-123';
+      '00000000-0000-0000-0000-000000000001';
     const mockEmail = (req.headers['x-mock-user-email'] as string) || 'dev@obsidian.store';
     const mockName = (req.headers['x-mock-user-name'] as string) || 'Dev User';
 
     try {
       const user = await dataStore.upsertUser({
-        auth0_sub: mockSub,
+        id: mockUserId,
         email: mockEmail,
         full_name: mockName,
       });
       req.currentUser = user;
       req.auth = {
         payload: {
-          sub: mockSub,
+          sub: mockUserId,
           email: mockEmail,
           name: mockName,
         },
@@ -73,7 +49,7 @@ export const requireAuth = async (
   }
 
   // --------------------------------------------------------------------------
-  // LIVE AUTH0 JWT VALIDATION
+  // LIVE SUPABASE AUTH TOKEN VALIDATION
   // --------------------------------------------------------------------------
   if (!authHeader || !authHeader.startsWith('Bearer ')) {
     res.status(401).json({
@@ -85,67 +61,60 @@ export const requireAuth = async (
 
   const token = authHeader.split(' ')[1];
 
-  // If Auth0 domain is sample, provide friendly error message in non-prod
-  if (env.AUTH0_DOMAIN.includes('sample.auth0.com') && env.NODE_ENV !== 'production') {
+  if (!isLiveSupabaseConfigured() && env.NODE_ENV !== 'production') {
     res.status(401).json({
-      error: 'Auth0 Not Configured',
+      error: 'Supabase Auth Not Configured',
       message:
-        'Please configure valid AUTH0_DOMAIN and AUTH0_AUDIENCE in .env, or provide x-mock-user-id header in development.',
+        'Please configure valid SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY in .env, or provide x-mock-user-id header in development.',
     });
     return;
   }
 
-  jwt.verify(
-    token,
-    getKey,
-    {
-      audience: env.AUTH0_AUDIENCE,
-      issuer: `https://${env.AUTH0_DOMAIN}/`,
-      algorithms: ['RS256'],
-    },
-    async (err, decoded) => {
-      if (err || !decoded || typeof decoded !== 'object') {
-        res.status(401).json({
-          error: 'Unauthorized',
-          message: 'Invalid or expired token',
-          details: err?.message,
-        });
-        return;
-      }
+  try {
+    const supabase = getSupabaseClient();
+    const { data, error } = await supabase.auth.getUser(token);
 
-      const payload = decoded as Record<string, any>;
-      const sub = payload.sub;
-
-      if (!sub) {
-        res.status(401).json({ error: 'Unauthorized', message: 'Token missing sub claim' });
-        return;
-      }
-
-      const email =
-        payload.email ||
-        payload['https://obsidian-store.com/email'] ||
-        `${sub.replace(/[^a-zA-Z0-9]/g, '_')}@auth0.user`;
-      const fullName = payload.name || payload['https://obsidian-store.com/name'] || null;
-      const avatarUrl = payload.picture || null;
-
-      try {
-        // Step 1 & 2: Automatic Profile Synchronization
-        const user = await dataStore.upsertUser({
-          auth0_sub: sub,
-          email,
-          full_name: fullName,
-          avatar_url: avatarUrl,
-        });
-
-        req.currentUser = user;
-        req.auth = { payload: { sub, email, name: fullName, picture: avatarUrl, ...payload } };
-        next();
-      } catch (upsertErr: any) {
-        res.status(500).json({
-          error: 'User Synchronization Error',
-          message: upsertErr.message,
-        });
-      }
+    if (error || !data?.user) {
+      res.status(401).json({
+        error: 'Unauthorized',
+        message: 'Invalid or expired Supabase authentication token',
+        details: error?.message,
+      });
+      return;
     }
-  );
+
+    const authUser = data.user;
+    const userId = authUser.id;
+    const email = authUser.email || `${userId}@supabase.user`;
+    const fullName =
+      (authUser.user_metadata?.full_name as string) ||
+      (authUser.user_metadata?.name as string) ||
+      null;
+    const avatarUrl = (authUser.user_metadata?.avatar_url as string) || null;
+
+    // Automatic Profile Synchronization to public.users table
+    const dbUser = await dataStore.upsertUser({
+      id: userId,
+      email,
+      full_name: fullName,
+      avatar_url: avatarUrl,
+    });
+
+    req.currentUser = dbUser;
+    req.auth = {
+      payload: {
+        sub: userId,
+        email,
+        name: fullName || undefined,
+        picture: avatarUrl || undefined,
+        user: authUser,
+      },
+    };
+    next();
+  } catch (err: any) {
+    res.status(500).json({
+      error: 'User Synchronization Error',
+      message: err.message,
+    });
+  }
 };

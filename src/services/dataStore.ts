@@ -39,26 +39,29 @@ export const dataStore = {
   // USER OPERATIONS
   // --------------------------------------------------------------------------
   async upsertUser(user: {
-    auth0_sub: string;
+    id: string;
     email: string;
+    auth0_sub?: string | null;
     full_name?: string | null;
     avatar_url?: string | null;
   }): Promise<UserRecord> {
     if (isLiveSupabaseConfigured()) {
       try {
         const client = getSupabaseClient();
+        const upsertPayload: Record<string, any> = {
+          id: user.id,
+          email: user.email,
+          full_name: user.full_name || null,
+          avatar_url: user.avatar_url || null,
+          updated_at: new Date().toISOString(),
+        };
+        if (user.auth0_sub) {
+          upsertPayload.auth0_sub = user.auth0_sub;
+        }
+
         const { data, error } = await client
           .from('users')
-          .upsert(
-            {
-              auth0_sub: user.auth0_sub,
-              email: user.email,
-              full_name: user.full_name || null,
-              avatar_url: user.avatar_url || null,
-              updated_at: new Date().toISOString(),
-            },
-            { onConflict: 'auth0_sub' }
-          )
+          .upsert(upsertPayload, { onConflict: 'id' })
           .select()
           .single();
 
@@ -78,7 +81,7 @@ export const dataStore = {
 
     // In-Memory Fallback
     for (const existing of memUsers.values()) {
-      if (existing.auth0_sub === user.auth0_sub) {
+      if (existing.id === user.id || (user.auth0_sub && existing.auth0_sub === user.auth0_sub)) {
         existing.email = user.email;
         if (user.full_name) existing.full_name = user.full_name;
         if (user.avatar_url) existing.avatar_url = user.avatar_url;
@@ -88,8 +91,8 @@ export const dataStore = {
     }
 
     const newUser: UserRecord = {
-      id: randomUUID(),
-      auth0_sub: user.auth0_sub,
+      id: user.id,
+      auth0_sub: user.auth0_sub || null,
       email: user.email,
       full_name: user.full_name || null,
       avatar_url: user.avatar_url || null,

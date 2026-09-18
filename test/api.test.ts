@@ -32,14 +32,14 @@ async function runTests() {
   }
 
   const authHeadersUser1 = {
-    'x-mock-user-id': 'auth0|owner-test-001',
+    'x-mock-user-id': 'a0000000-0000-0000-0000-000000000001',
     'x-mock-user-email': 'owner@obsidian-store.com',
     'x-mock-user-name': 'Hrishikesh Owner',
     'Content-Type': 'application/json',
   };
 
   const authHeadersUser2 = {
-    'x-mock-user-id': 'auth0|intruder-test-999',
+    'x-mock-user-id': 'b0000000-0000-0000-0000-000000000002',
     'x-mock-user-email': 'intruder@other.com',
     'x-mock-user-name': 'Intruder',
     'Content-Type': 'application/json',
@@ -68,7 +68,16 @@ async function runTests() {
       }
     });
 
-    // 3. Auth Profile Sync
+    // 3a. Auth Protection: Missing Token
+    await assert('POST /api/auth/sync rejects unauthenticated requests with 401', async () => {
+      const res = await fetch(`${baseUrl}/api/auth/sync`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+      });
+      if (res.status !== 401) throw new Error(`Expected 401, got ${res.status}`);
+    });
+
+    // 3b. Auth Profile Sync
     await assert('POST /api/auth/sync synchronizes user profile', async () => {
       const res = await fetch(`${baseUrl}/api/auth/sync`, {
         method: 'POST',

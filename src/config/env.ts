@@ -8,11 +8,6 @@ const envSchema = z.object({
   PORT: z.coerce.number().default(4000),
   ALLOWED_ORIGIN: z.string().default('http://localhost:3000'),
 
-  // Auth0 Configuration
-  AUTH0_DOMAIN: z.string().default('dev-sample.auth0.com'),
-  AUTH0_AUDIENCE: z.string().default('https://api.obsidian-store.com'),
-  AUTH0_CLIENT_ID: z.string().optional(),
-  AUTH0_CLIENT_SECRET: z.string().optional(),
 
   // Supabase Configuration
   SUPABASE_URL: z.string().url().default('https://sample-project.supabase.co'),

@@ -7,7 +7,7 @@ Production-grade, highly secure RESTful backend API service engineered for the *
 ## Features
 
 - **Runtime & Language:** Node.js (TypeScript) & Express.js.
-- **Identity & Authentication:** Auth0 RS256 JWT validation using JWKS (`jwks-rsa`) with zero-touch automatic user profile synchronization.
+- **Identity & Authentication:** Supabase Authentication (JWT token verification with automatic user profile synchronization into PostgreSQL `public.users`).
 - **Relational Persistence:** Supabase PostgreSQL with automated `updated_at` triggers, foreign-key cascades, and Row-Level Security (RLS).
 - **Object Storage:** S3-compatible Supabase Storage bucket (`storefront-assets`) with strict 5MB size limits and MIME validation (JPEG, PNG, WebP).
 - **Deployment Orchestration:** Direct integration with Vercel REST API (`/v13/deployments`), compiling in-memory storefront bundles (`index.html`, `store-config.json`) with selected design templates.
@@ -24,7 +24,7 @@ Production-grade, highly secure RESTful backend API service engineered for the *
 | Runtime | Node.js (ES2022) |
 | Language | TypeScript 5.7 (Strict) |
 | Web Framework | Express 4 |
-| Authentication | Auth0 JWT + JWKS (`jwks-rsa`) |
+| Authentication | Supabase Auth (JWT) |
 | Database & Storage | Supabase (PostgreSQL + S3 Storage) |
 | Deployment | Vercel REST API (`/v13/deployments`) |
 | Validation | Zod |
@@ -36,7 +36,7 @@ Production-grade, highly secure RESTful backend API service engineered for the *
 
 The complete DDL is available at `database/schema.sql`.
 
-- `users` — Primary Auth0 identity sync table (`auth0_sub`, `email`, `full_name`, `avatar_url`).
+- `users` — Primary user identity table synced with Supabase Auth (`id`, `email`, `full_name`, `avatar_url`).
 - `stores` — Store identity, unique `slug`, business details, branding (`logo_url`, `banner_url`), social links, and Vercel project coordinates.
 - `products` — Product catalog with price, discount price, stock, category, emoji, and store relation.
 - `orders` — Customer orders tracking supporting storefront checkout.
@@ -56,13 +56,7 @@ Create a `.env` file in the project root:
 # Server
 PORT=4000
 NODE_ENV=development
-ALLOWED_ORIGIN=http://localhost:3000
-
-# Auth0 Configuration
-AUTH0_DOMAIN=your-tenant.auth0.com
-AUTH0_AUDIENCE=https://api.obsidian-store.com
-AUTH0_CLIENT_ID=your_client_id
-AUTH0_CLIENT_SECRET=your_client_secret
+ALLOWED_ORIGIN=http://localhost:5173
 
 # Supabase Configuration
 SUPABASE_URL=https://your-project.supabase.co
@@ -80,7 +74,7 @@ VERCEL_PROJECT_BASE_DOMAIN=obsidian.store
 ## API Endpoints Reference
 
 ### Authentication
-- `POST /api/auth/sync` — Resolves Auth0 JWT token to Supabase user profile. *(Auth required)*
+- `POST /api/auth/sync` — Resolves Supabase Auth JWT token to database user profile. *(Auth required)*
 
 ### Store Management
 - `GET /api/stores/me` — Lists all stores owned by authenticated user. *(Auth required)*

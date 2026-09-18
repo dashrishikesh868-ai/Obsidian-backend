@@ -2,8 +2,8 @@ import { Request } from 'express';
 
 export interface UserRecord {
   id: string;
-  auth0_sub: string;
   email: string;
+  auth0_sub?: string | null;
   full_name?: string | null;
   avatar_url?: string | null;
   created_at?: string;
@@ -95,8 +95,8 @@ export interface StoreTemplate {
 
 export interface AuthenticatedUser {
   id: string;
-  auth0_sub: string;
   email: string;
+  auth0_sub?: string | null;
   full_name?: string | null;
   avatar_url?: string | null;
 }

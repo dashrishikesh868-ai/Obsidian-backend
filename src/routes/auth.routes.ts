@@ -6,7 +6,7 @@ const router = Router();
 
 /**
  * POST /api/auth/sync
- * Resolves Auth0 user to Supabase user profile
+ * Resolves Supabase Auth user to database user profile
  */
 router.post('/sync', requireAuth, (req: AuthenticatedRequest, res) => {
   res.status(200).json({
