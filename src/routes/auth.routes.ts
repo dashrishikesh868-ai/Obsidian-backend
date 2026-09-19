@@ -1,14 +1,211 @@
-import { Router } from 'express';
+import { Router, Request, Response } from 'express';
+import { z } from 'zod';
 import { requireAuth } from '../middleware/auth.js';
+import { validateRequest } from '../middleware/validate.js';
 import { AuthenticatedRequest } from '../types/index.js';
+import { getSupabaseClient, isLiveSupabaseConfigured } from '../services/supabase.js';
+import { dataStore } from '../services/dataStore.js';
 
 const router = Router();
+
+const signupSchema = z.object({
+  email: z.string().email('Valid email address is required'),
+  password: z.string().min(6, 'Password must be at least 6 characters'),
+  full_name: z.string().optional(),
+});
+
+const loginSchema = z.object({
+  email: z.string().email('Valid email address is required'),
+  password: z.string().min(1, 'Password is required'),
+});
+
+/**
+ * POST /api/auth/signup
+ * Register new user with Supabase Auth
+ */
+router.post(
+  '/signup',
+  validateRequest(signupSchema),
+  async (req: Request, res: Response): Promise<void> => {
+    const { email, password, full_name } = req.body;
+
+    if (!isLiveSupabaseConfigured()) {
+      // Mock / Offline dev mode
+      const mockId = `user_${Date.now()}`;
+      const mockName = full_name || email.split('@')[0];
+      const user = await dataStore.upsertUser({
+        id: mockId,
+        email,
+        full_name: mockName,
+      });
+
+      res.status(201).json({
+        message: 'Registration successful',
+        user,
+        token: `dev-mock-${mockId}`,
+        session: {
+          access_token: `dev-mock-${mockId}`,
+          token_type: 'bearer',
+          user,
+        },
+      });
+      return;
+    }
+
+    try {
+      const supabase = getSupabaseClient();
+      const displayName = full_name?.trim() || email.split('@')[0];
+
+      const { data, error } = await supabase.auth.signUp({
+        email,
+        password,
+        options: {
+          data: {
+            full_name: displayName,
+            name: displayName,
+          },
+        },
+      });
+
+      if (error) {
+        res.status(400).json({
+          error: 'Registration Failed',
+          message: error.message,
+        });
+        return;
+      }
+
+      const authUser = data.user;
+      if (!authUser) {
+        res.status(400).json({
+          error: 'Registration Failed',
+          message: 'Unable to create user account.',
+        });
+        return;
+      }
+
+      // Automatically sync profile to public.users table
+      const dbUser = await dataStore.upsertUser({
+        id: authUser.id,
+        email: authUser.email || email,
+        full_name: displayName,
+      });
+
+      let session = data.session;
+      if (!session) {
+        const loginRes = await supabase.auth.signInWithPassword({ email, password });
+        if (loginRes.data?.session) {
+          session = loginRes.data.session;
+        }
+      }
+
+      res.status(201).json({
+        message: 'Registration successful',
+        user: dbUser,
+        token: session?.access_token || null,
+        session: session || null,
+      });
+    } catch (err: any) {
+      res.status(500).json({
+        error: 'Registration Error',
+        message: err.message || 'An unexpected error occurred during signup.',
+      });
+    }
+  }
+);
+
+/**
+ * POST /api/auth/login
+ * Authenticate user with Supabase Auth
+ */
+router.post(
+  '/login',
+  validateRequest(loginSchema),
+  async (req: Request, res: Response): Promise<void> => {
+    const { email, password } = req.body;
+
+    if (!isLiveSupabaseConfigured()) {
+      // Mock / Offline dev mode
+      const mockId = `user_${Date.now()}`;
+      const mockName = email.split('@')[0];
+      const user = await dataStore.upsertUser({
+        id: mockId,
+        email,
+        full_name: mockName,
+      });
+
+      res.status(200).json({
+        message: 'Login successful',
+        user,
+        token: `dev-mock-${mockId}`,
+        session: {
+          access_token: `dev-mock-${mockId}`,
+          token_type: 'bearer',
+          user,
+        },
+      });
+      return;
+    }
+
+    try {
+      const supabase = getSupabaseClient();
+      const { data, error } = await supabase.auth.signInWithPassword({
+        email,
+        password,
+      });
+
+      if (error || !data.user || !data.session) {
+        res.status(401).json({
+          error: 'Authentication Failed',
+          message: error?.message || 'Invalid email or password.',
+        });
+        return;
+      }
+
+      const authUser = data.user;
+      const fullName =
+        (authUser.user_metadata?.full_name as string) ||
+        (authUser.user_metadata?.name as string) ||
+        authUser.email?.split('@')[0] ||
+        'Obsidian User';
+
+      const dbUser = await dataStore.upsertUser({
+        id: authUser.id,
+        email: authUser.email || email,
+        full_name: fullName,
+        avatar_url: authUser.user_metadata?.avatar_url || null,
+      });
+
+      res.status(200).json({
+        message: 'Login successful',
+        user: dbUser,
+        token: data.session.access_token,
+        session: data.session,
+      });
+    } catch (err: any) {
+      res.status(500).json({
+        error: 'Login Error',
+        message: err.message || 'An unexpected error occurred during login.',
+      });
+    }
+  }
+);
+
+/**
+ * GET /api/auth/me
+ * Get current authenticated user profile
+ */
+router.get('/me', requireAuth, (req: AuthenticatedRequest, res: Response) => {
+  res.status(200).json({
+    user: req.currentUser,
+  });
+});
 
 /**
  * POST /api/auth/sync
  * Resolves Supabase Auth user to database user profile
  */
-router.post('/sync', requireAuth, (req: AuthenticatedRequest, res) => {
+router.post('/sync', requireAuth, (req: AuthenticatedRequest, res: Response) => {
   res.status(200).json({
     message: 'User synchronized successfully',
     user: req.currentUser,
