@@ -16,12 +16,24 @@ export const swaggerSpec = {
   },
   servers: [
     {
+      url: '/',
+      description: 'Current Origin (Auto)',
+    },
+    {
       url: 'https://obsidian-backend-1.onrender.com',
-      description: 'Production (Render)',
+      description: 'Production Backend (Render)',
+    },
+    {
+      url: 'https://obsidian-alpha-wheat.vercel.app',
+      description: 'Production Frontend Proxy (Vercel)',
     },
     {
       url: 'http://localhost:4000',
-      description: 'Local Development Server',
+      description: 'Local Backend (Port 4000)',
+    },
+    {
+      url: 'http://localhost:3000',
+      description: 'Local Frontend Proxy (Port 3000)',
     },
   ],
   tags: [
@@ -178,6 +190,68 @@ export const swaggerSpec = {
               },
             },
           },
+        },
+      },
+    },
+    '/api/auth/signup': {
+      post: {
+        tags: ['Authentication'],
+        summary: 'Register a new user account with Supabase Auth',
+        requestBody: {
+          required: true,
+          content: {
+            'application/json': {
+              schema: {
+                type: 'object',
+                required: ['email', 'password'],
+                properties: {
+                  email: { type: 'string', format: 'email', example: 'alex@obsidian.store' },
+                  password: { type: 'string', minLength: 6, example: 'secret123456' },
+                  full_name: { type: 'string', example: 'Alex Morgan' },
+                },
+              },
+            },
+          },
+        },
+        responses: {
+          201: { description: 'Registration successful, returns user profile and JWT token' },
+          400: { description: 'Validation or registration error' },
+        },
+      },
+    },
+    '/api/auth/login': {
+      post: {
+        tags: ['Authentication'],
+        summary: 'Authenticate with Supabase email & password',
+        requestBody: {
+          required: true,
+          content: {
+            'application/json': {
+              schema: {
+                type: 'object',
+                required: ['email', 'password'],
+                properties: {
+                  email: { type: 'string', format: 'email', example: 'alex@obsidian.store' },
+                  password: { type: 'string', example: 'secret123456' },
+                },
+              },
+            },
+          },
+        },
+        responses: {
+          200: { description: 'Login successful, returns JWT access token and user' },
+          401: { description: 'Invalid email or password' },
+        },
+      },
+    },
+    '/api/auth/me': {
+      get: {
+        tags: ['Authentication'],
+        summary: 'Get current authenticated user profile',
+        security: [{ BearerAuth: [] }, { MockUserHeaders: [] }],
+        responses: {
+          200: { description: 'Authenticated user profile' },
+          401: { description: 'Unauthorized' },
         },
       },
     },
