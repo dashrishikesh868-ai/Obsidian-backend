@@ -149,6 +149,17 @@ ALTER TABLE public.products ADD COLUMN IF NOT EXISTS status VARCHAR(50) DEFAULT 
 ALTER TABLE public.products ADD COLUMN IF NOT EXISTS created_at TIMESTAMPTZ DEFAULT NOW();
 ALTER TABLE public.products ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ DEFAULT NOW();
 
+-- Ensure backwards compatibility if products table was created in older versions with user_id NOT NULL
+DO $$
+BEGIN
+    IF EXISTS (
+        SELECT 1 FROM information_schema.columns 
+        WHERE table_schema = 'public' AND table_name = 'products' AND column_name = 'user_id'
+    ) THEN
+        ALTER TABLE public.products ALTER COLUMN user_id DROP NOT NULL;
+    END IF;
+END $$;
+
 CREATE INDEX IF NOT EXISTS idx_products_store_id ON public.products(store_id);
 CREATE INDEX IF NOT EXISTS idx_products_category ON public.products(category);
 CREATE INDEX IF NOT EXISTS idx_products_status ON public.products(status);
@@ -183,6 +194,24 @@ ALTER TABLE public.orders ADD COLUMN IF NOT EXISTS quantity INT DEFAULT 1;
 ALTER TABLE public.orders ADD COLUMN IF NOT EXISTS total_price NUMERIC(12, 2);
 ALTER TABLE public.orders ADD COLUMN IF NOT EXISTS status VARCHAR(50) DEFAULT 'pending';
 ALTER TABLE public.orders ADD COLUMN IF NOT EXISTS order_date TIMESTAMPTZ DEFAULT NOW();
+
+-- Ensure backwards compatibility if orders table was created in older versions with user_id or date NOT NULL
+DO $$
+BEGIN
+    IF EXISTS (
+        SELECT 1 FROM information_schema.columns 
+        WHERE table_schema = 'public' AND table_name = 'orders' AND column_name = 'user_id'
+    ) THEN
+        ALTER TABLE public.orders ALTER COLUMN user_id DROP NOT NULL;
+    END IF;
+    IF EXISTS (
+        SELECT 1 FROM information_schema.columns 
+        WHERE table_schema = 'public' AND table_name = 'orders' AND column_name = 'date'
+    ) THEN
+        ALTER TABLE public.orders ALTER COLUMN date DROP NOT NULL;
+        ALTER TABLE public.orders ALTER COLUMN date SET DEFAULT NOW();
+    END IF;
+END $$;
 
 CREATE INDEX IF NOT EXISTS idx_orders_store_id ON public.orders(store_id);
 CREATE INDEX IF NOT EXISTS idx_orders_status ON public.orders(status);
