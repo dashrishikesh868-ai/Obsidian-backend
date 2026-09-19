@@ -13,6 +13,7 @@ import orderRoutes from './routes/order.routes.js';
 import templateRoutes from './routes/template.routes.js';
 import deployRoutes from './routes/deploy.routes.js';
 import publicRoutes from './routes/public.routes.js';
+import docsRoutes from './routes/docs.routes.js';
 
 export function createApp(): Express {
   const app = express();
@@ -120,6 +121,7 @@ export function createApp(): Express {
   app.use('/api/stores', storeRoutes);
   app.use('/api/templates', templateRoutes);
   app.use('/api/public', publicRoutes);
+  app.use('/api/docs', docsRoutes);
 
   // Error handling
   app.use(notFoundHandler);
