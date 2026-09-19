@@ -18,19 +18,66 @@ export function createApp(): Express {
   const app = express();
 
   // Security and utilities
-  app.use(helmet());
+  app.use(
+    helmet({
+      crossOriginResourcePolicy: { policy: 'cross-origin' },
+    })
+  );
+
+  const rawAllowedOrigins = (env.ALLOWED_ORIGIN || '')
+    .split(',')
+    .map((origin) => origin.trim().replace(/\/$/, ''))
+    .filter(Boolean);
+
+  const defaultOrigins = [
+    'https://obsidian-alpha-wheat.vercel.app',
+    'http://localhost:5173',
+    'http://127.0.0.1:5173',
+    'http://localhost:3000',
+    'http://127.0.0.1:3000',
+  ];
+
+  const allowedOrigins = Array.from(new Set([...rawAllowedOrigins, ...defaultOrigins]));
+
   app.use(
     cors({
-      origin: [
-        env.ALLOWED_ORIGIN,
-        'http://localhost:5173',
-        'http://127.0.0.1:5173',
-        'http://localhost:3000',
-        'http://127.0.0.1:3000',
-      ],
+      origin: (requestOrigin, callback) => {
+        // Allow requests with no origin (e.g. mobile apps, curl, server-to-server)
+        if (!requestOrigin) {
+          callback(null, true);
+          return;
+        }
+
+        const normalizedOrigin = requestOrigin.replace(/\/$/, '');
+        const isExplicitlyAllowed = allowedOrigins.includes(normalizedOrigin);
+
+        let isVercelDomain = false;
+        try {
+          const parsedHost = new URL(requestOrigin).hostname;
+          isVercelDomain = parsedHost.endsWith('.vercel.app');
+        } catch {
+          isVercelDomain = false;
+        }
+
+        if (isExplicitlyAllowed || isVercelDomain) {
+          callback(null, true);
+        } else {
+          callback(new Error(`Origin ${requestOrigin} not allowed by CORS`));
+        }
+      },
       credentials: true,
       methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
-      allowedHeaders: ['Content-Type', 'Authorization', 'x-mock-user-id', 'x-mock-user-email', 'x-mock-user-name'],
+      allowedHeaders: [
+        'Content-Type',
+        'Authorization',
+        'x-mock-user-id',
+        'x-mock-user-email',
+        'x-mock-user-name',
+        'Accept',
+        'Origin',
+        'X-Requested-With',
+        'apikey',
+      ],
     })
   );
 
