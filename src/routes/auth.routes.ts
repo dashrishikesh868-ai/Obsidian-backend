@@ -25,7 +25,7 @@ const loginSchema = z.object({
  */
 router.post(
   '/signup',
-  validateRequest(signupSchema),
+  validateRequest({ body: signupSchema }),
   async (req: Request, res: Response): Promise<void> => {
     const { email, password, full_name } = req.body;
 
@@ -120,7 +120,7 @@ router.post(
  */
 router.post(
   '/login',
-  validateRequest(loginSchema),
+  validateRequest({ body: loginSchema }),
   async (req: Request, res: Response): Promise<void> => {
     const { email, password } = req.body;
 

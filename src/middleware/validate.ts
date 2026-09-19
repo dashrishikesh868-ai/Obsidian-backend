@@ -1,21 +1,29 @@
 import { Request, Response, NextFunction } from 'express';
 import { AnyZodObject, ZodError } from 'zod';
 
-export const validateRequest = (schema: {
-  body?: AnyZodObject;
-  query?: AnyZodObject;
-  params?: AnyZodObject;
-}) => {
+export type ValidationSchema =
+  | AnyZodObject
+  | {
+      body?: AnyZodObject;
+      query?: AnyZodObject;
+      params?: AnyZodObject;
+    };
+
+export const validateRequest = (schema: ValidationSchema) => {
   return async (req: Request, res: Response, next: NextFunction): Promise<void> => {
     try {
-      if (schema.body) {
-        req.body = await schema.body.parseAsync(req.body);
-      }
-      if (schema.query) {
-        req.query = (await schema.query.parseAsync(req.query)) as any;
-      }
-      if (schema.params) {
-        req.params = (await schema.params.parseAsync(req.params)) as any;
+      if ('parseAsync' in schema) {
+        req.body = await schema.parseAsync(req.body);
+      } else {
+        if (schema.body) {
+          req.body = await schema.body.parseAsync(req.body);
+        }
+        if (schema.query) {
+          req.query = (await schema.query.parseAsync(req.query)) as any;
+        }
+        if (schema.params) {
+          req.params = (await schema.params.parseAsync(req.params)) as any;
+        }
       }
       next();
     } catch (error) {
