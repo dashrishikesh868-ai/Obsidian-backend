@@ -5,6 +5,7 @@ import morgan from 'morgan';
 import { env } from './config/env.js';
 import { generalRateLimiter } from './middleware/rateLimiter.js';
 import { notFoundHandler, errorHandler } from './middleware/errorHandler.js';
+import { storageBootstrap } from './services/storageBootstrap.js';
 
 import authRoutes from './routes/auth.routes.js';
 import storeRoutes from './routes/store.routes.js';
@@ -14,9 +15,20 @@ import templateRoutes from './routes/template.routes.js';
 import deployRoutes from './routes/deploy.routes.js';
 import publicRoutes from './routes/public.routes.js';
 import docsRoutes from './routes/docs.routes.js';
+import accountRoutes from './routes/account.routes.js';
+import analyticsRoutes from './routes/analytics.routes.js';
+import mapsRoutes from './routes/maps.routes.js';
+import realtimeRoutes from './routes/realtime.routes.js';
 
 export function createApp(): Express {
   const app = express();
+
+  // Initialize Supabase Storage bucket verification in background
+  if (env.NODE_ENV !== 'test') {
+    storageBootstrap.ensureBucketExists().catch((err) => {
+      console.warn('⚠️  Storage bootstrap background warning:', err.message);
+    });
+  }
 
   // Security and utilities
   app.use(
@@ -114,6 +126,10 @@ export function createApp(): Express {
 
   // API Routes
   app.use('/api/auth', authRoutes);
+  app.use('/api/account', accountRoutes);
+  app.use('/api/maps', mapsRoutes);
+  app.use('/api/stores/:id/analytics', analyticsRoutes);
+  app.use('/api/stores/:id/realtime', realtimeRoutes);
   app.use('/api/stores/:id/products', productRoutes);
   app.use('/api/stores/:id/orders', orderRoutes);
   app.use('/api/stores/:id/deploy', deployRoutes);

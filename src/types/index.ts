@@ -23,6 +23,8 @@ export interface StoreRecord {
   name: string;
   slug: string;
   business_type: string;
+  custom_business_type?: string | null;
+  custom_options?: any[] | null;
   description?: string | null;
   currency: string;
   logo_url?: string | null;
@@ -31,10 +33,17 @@ export interface StoreRecord {
   contact_phone?: string | null;
   address?: string | null;
   address_method: string;
+  latitude?: number | null;
+  longitude?: number | null;
+  place_id?: string | null;
+  formatted_address?: string | null;
+  maps_url?: string | null;
+  location_source?: string | null;
   social_links: SocialLinks;
   selected_template_id: string;
   live_url?: string | null;
   vercel_project_id?: string | null;
+  is_default?: boolean;
   created_at?: string;
   updated_at?: string;
 }
@@ -42,6 +51,7 @@ export interface StoreRecord {
 export interface ProductRecord {
   id: string;
   store_id: string;
+  client_id?: number | null;
   name: string;
   price: number;
   discount_price?: number | null;
@@ -59,6 +69,7 @@ export interface OrderRecord {
   id: string;
   store_id: string;
   product_id?: string | null;
+  client_id?: number | null;
   customer_name: string;
   product_name: string;
   quantity: number;
@@ -113,4 +124,209 @@ export interface AuthenticatedRequest extends Request {
     };
   };
   validatedStore?: StoreRecord;
+}
+
+// --------------------------------------------------------------------------
+// FRONTEND COMPATIBILITY DATA TRANSFER OBJECTS (DTOs)
+// --------------------------------------------------------------------------
+export interface FrontendProductDTO {
+  id: number;
+  backendId?: string;
+  name: string;
+  price: number;
+  stock: number;
+  emoji: string;
+  category: string;
+  description: string;
+  discountPrice?: number | null;
+  image?: string | null;
+  status: string;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export interface FrontendOrderDTO {
+  id: number;
+  backendId?: string;
+  customerName: string;
+  productName: string;
+  productId?: number | string | null;
+  quantity: number;
+  totalPrice: number;
+  status: 'pending' | 'processing' | 'completed' | 'cancelled';
+  date: string;
+}
+
+export interface FrontendStoreDTO {
+  id: string;
+  name: string;
+  shopName?: string;
+  slug: string;
+  businessType: string;
+  customBusinessType?: string | null;
+  customOptions?: any[];
+  description?: string | null;
+  currency: string;
+  storeCurrency?: string;
+  addressMethod: string;
+  shopAddress?: string | null;
+  address?: string | null;
+  latitude?: number | null;
+  longitude?: number | null;
+  placeId?: string | null;
+  formattedAddress?: string | null;
+  mapsUrl?: string | null;
+  locationSource?: string | null;
+  logoUrl?: string | null;
+  bannerUrl?: string | null;
+  contactEmail?: string | null;
+  contactPhone?: string | null;
+  socialLinks?: SocialLinks;
+  selectedTemplateId?: string;
+  liveUrl?: string | null;
+  vercelProjectId?: string | null;
+  isDefault?: boolean;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export interface AnalyticsDTO {
+  totalSales: number;
+  totalOrders: number;
+  uniqueCustomers: number;
+  totalProducts: number;
+  totalStock: number;
+  lowStockCount: number;
+  chart: {
+    labels: string[];
+    values: number[];
+  };
+  timeframe: 'daily' | 'weekly' | 'monthly' | 'yearly';
+  lastUpdated: string;
+}
+
+export interface DashboardStateDTO {
+  user: {
+    id: string;
+    email: string;
+    fullName?: string | null;
+    ownerName?: string | null;
+    avatarUrl?: string | null;
+  };
+  store: FrontendStoreDTO;
+  products: FrontendProductDTO[];
+  orders: FrontendOrderDTO[];
+  analytics: AnalyticsDTO;
+}
+
+// Generate fallback numeric id from string or timestamp
+export function generateNumericId(seed?: string): number {
+  if (!seed) return Date.now() + Math.floor(Math.random() * 1000);
+  let hash = 0;
+  for (let i = 0; i < seed.length; i++) {
+    const char = seed.charCodeAt(i);
+    hash = (hash << 5) - hash + char;
+    hash = hash & hash; // Convert to 32bit integer
+  }
+  return Math.abs(hash) || Date.now();
+}
+
+export function toFrontendProduct(product: ProductRecord): FrontendProductDTO & {
+  discount_price?: number | null;
+  image_url?: string | null;
+} {
+  const numericId =
+    product.client_id !== undefined && product.client_id !== null
+      ? Number(product.client_id)
+      : generateNumericId(product.id);
+
+  return {
+    id: numericId,
+    backendId: product.id,
+    name: product.name,
+    price: Number(product.price),
+    stock: Number(product.stock ?? 0),
+    emoji: product.emoji || '📦',
+    category: product.category || 'General',
+    description: product.description || '',
+    discountPrice: product.discount_price !== null && product.discount_price !== undefined
+      ? Number(product.discount_price)
+      : null,
+    discount_price: product.discount_price !== null && product.discount_price !== undefined
+      ? Number(product.discount_price)
+      : null,
+    image: product.image_url || null,
+    image_url: product.image_url || null,
+    status: product.status || 'active',
+    createdAt: product.created_at,
+    updatedAt: product.updated_at,
+  };
+}
+
+export function toFrontendOrder(
+  order: OrderRecord,
+  productClientId?: number | null
+): FrontendOrderDTO & {
+  customer_name?: string;
+  product_name?: string;
+  product_id?: string | null;
+  total_price?: number;
+  order_date?: string;
+} {
+  const numericId =
+    order.client_id !== undefined && order.client_id !== null
+      ? Number(order.client_id)
+      : generateNumericId(order.id);
+
+  return {
+    id: numericId,
+    backendId: order.id,
+    customerName: order.customer_name,
+    customer_name: order.customer_name,
+    productName: order.product_name,
+    product_name: order.product_name,
+    productId: productClientId ?? order.product_id,
+    product_id: order.product_id,
+    quantity: Number(order.quantity),
+    totalPrice: Number(order.total_price),
+    total_price: Number(order.total_price),
+    status: order.status,
+    date: order.order_date || new Date().toISOString(),
+    order_date: order.order_date || new Date().toISOString(),
+  };
+}
+
+export function toFrontendStore(store: StoreRecord): FrontendStoreDTO {
+  return {
+    id: store.id,
+    name: store.name,
+    shopName: store.name,
+    slug: store.slug,
+    businessType: store.business_type,
+    customBusinessType: store.custom_business_type || null,
+    customOptions: Array.isArray(store.custom_options) ? store.custom_options : [],
+    description: store.description || null,
+    currency: store.currency || '₹',
+    storeCurrency: store.currency || '₹',
+    addressMethod: store.address_method || 'manual',
+    shopAddress: store.address || null,
+    address: store.address || null,
+    latitude: store.latitude !== undefined && store.latitude !== null ? Number(store.latitude) : null,
+    longitude: store.longitude !== undefined && store.longitude !== null ? Number(store.longitude) : null,
+    placeId: store.place_id || null,
+    formattedAddress: store.formatted_address || null,
+    mapsUrl: store.maps_url || null,
+    locationSource: store.location_source || 'manual',
+    logoUrl: store.logo_url || null,
+    bannerUrl: store.banner_url || null,
+    contactEmail: store.contact_email || null,
+    contactPhone: store.contact_phone || null,
+    socialLinks: store.social_links || {},
+    selectedTemplateId: store.selected_template_id || 'obsidian-classic',
+    liveUrl: store.live_url || null,
+    vercelProjectId: store.vercel_project_id || null,
+    isDefault: store.is_default || false,
+    createdAt: store.created_at,
+    updatedAt: store.updated_at,
+  };
 }

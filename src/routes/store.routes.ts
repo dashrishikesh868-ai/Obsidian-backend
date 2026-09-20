@@ -5,10 +5,12 @@ import { z } from 'zod';
 import { requireAuth } from '../middleware/auth.js';
 import { verifyStoreOwnership } from '../middleware/storeOwnership.js';
 import { validateRequest } from '../middleware/validate.js';
-import { AuthenticatedRequest } from '../types/index.js';
+import { AuthenticatedRequest, toFrontendStore } from '../types/index.js';
 import { dataStore } from '../services/dataStore.js';
 import { storageService } from '../services/storageService.js';
 import { templateService } from '../services/templateService.js';
+import { locationService } from '../services/locationService.js';
+import { realtimeService } from '../services/realtimeService.js';
 
 const router = Router();
 const upload = multer({
@@ -19,10 +21,18 @@ const upload = multer({
 const createStoreSchema = z.object({
   name: z.string().min(2, 'Store name must have at least 2 characters').max(100),
   business_type: z.string().min(2, 'Business type is required'),
+  custom_business_type: z.string().optional().nullable(),
+  custom_options: z.array(z.any()).optional().default([]),
   description: z.string().optional(),
   currency: z.string().default('₹'),
   address: z.string().optional(),
   address_method: z.string().default('manual'),
+  latitude: z.number().optional().nullable(),
+  longitude: z.number().optional().nullable(),
+  place_id: z.string().optional().nullable(),
+  formatted_address: z.string().optional().nullable(),
+  maps_url: z.string().optional().nullable(),
+  location_source: z.string().optional(),
   contact_email: z.string().email().optional().or(z.literal('')),
   contact_phone: z.string().optional().or(z.literal('')),
   social_links: z
@@ -34,10 +44,14 @@ const createStoreSchema = z.object({
     })
     .optional(),
   selected_template_id: z.string().default('obsidian-classic'),
+  is_default: z.boolean().optional(),
 });
 
 const updateStoreSchema = z.object({
   name: z.string().min(2).max(100).optional(),
+  business_type: z.string().optional(),
+  custom_business_type: z.string().optional().nullable(),
+  custom_options: z.array(z.any()).optional(),
   description: z.string().optional().nullable(),
   currency: z.string().optional(),
   logo_url: z.string().url().optional().nullable().or(z.literal('')),
@@ -46,6 +60,12 @@ const updateStoreSchema = z.object({
   contact_phone: z.string().optional().nullable().or(z.literal('')),
   address: z.string().optional().nullable(),
   address_method: z.string().optional(),
+  latitude: z.number().optional().nullable(),
+  longitude: z.number().optional().nullable(),
+  place_id: z.string().optional().nullable(),
+  formatted_address: z.string().optional().nullable(),
+  maps_url: z.string().optional().nullable(),
+  location_source: z.string().optional(),
   social_links: z
     .object({
       instagram: z.string().optional(),
@@ -55,6 +75,16 @@ const updateStoreSchema = z.object({
     })
     .optional(),
   selected_template_id: z.string().optional(),
+  is_default: z.boolean().optional(),
+});
+
+const updateLocationSchema = z.object({
+  latitude: z.number({ required_error: 'Latitude is required' }).min(-90).max(90),
+  longitude: z.number({ required_error: 'Longitude is required' }).min(-180).max(180),
+  placeId: z.string().optional().nullable(),
+  formattedAddress: z.string().optional().nullable(),
+  mapsUrl: z.string().optional().nullable(),
+  locationSource: z.enum(['manual', 'google_maps', 'google_places']).optional().default('google_maps'),
 });
 
 const selectTemplateSchema = z.object({
@@ -65,7 +95,9 @@ const selectTemplateSchema = z.object({
  * Helper to generate a unique slug
  */
 async function generateUniqueSlug(name: string): Promise<string> {
-  const baseSlug = slugify(name, { lower: true, strict: true }) || 'store';
+  const baseSlug = (slugify as any).default
+    ? (slugify as any).default(name, { lower: true, strict: true })
+    : slugify(name, { lower: true, strict: true }) || 'store';
   let slug = baseSlug;
   let collision = await dataStore.getStoreBySlug(slug);
 
@@ -80,12 +112,23 @@ async function generateUniqueSlug(name: string): Promise<string> {
 
 /**
  * GET /api/stores/me
- * Retrieves current user's store(s)
+ * Retrieves current user's store(s) or default store
  */
 router.get('/me', requireAuth, async (req: AuthenticatedRequest, res, next) => {
   try {
     const stores = await dataStore.getStoresByUserId(req.currentUser!.id);
-    res.status(200).json({ stores });
+    let defaultStore: any = null;
+    if (stores.length === 0) {
+      defaultStore = await dataStore.getOrCreateDefaultStoreForUser(req.currentUser!.id, {
+        name: req.currentUser!.full_name ? `${req.currentUser!.full_name}'s Store` : 'My Obsidian Store',
+        contact_email: req.currentUser!.email,
+      });
+      stores.push(defaultStore);
+    }
+    res.status(200).json({
+      stores,
+      defaultStore: defaultStore || stores.find((s) => s.is_default) || stores[0],
+    });
   } catch (err) {
     next(err);
   }
@@ -104,36 +147,62 @@ router.post(
       const {
         name,
         business_type,
+        custom_business_type,
+        custom_options,
         description,
         currency,
         address,
         address_method,
+        latitude,
+        longitude,
+        place_id,
+        formatted_address,
+        maps_url,
+        location_source,
         contact_email,
         contact_phone,
         social_links,
         selected_template_id,
+        is_default,
       } = req.body;
 
       const slug = await generateUniqueSlug(name);
+
+      let computedMapsUrl = maps_url;
+      if (!computedMapsUrl && latitude !== undefined && longitude !== undefined && latitude !== null && longitude !== null) {
+        computedMapsUrl = locationService.generateMapsUrl(latitude, longitude);
+      }
 
       const newStore = await dataStore.createStore({
         user_id: req.currentUser!.id,
         name,
         slug,
         business_type,
+        custom_business_type: custom_business_type || null,
+        custom_options: custom_options || [],
         description: description || null,
         currency: currency || '₹',
         address: address || null,
         address_method: address_method || 'manual',
+        latitude: latitude ?? null,
+        longitude: longitude ?? null,
+        place_id: place_id ?? null,
+        formatted_address: formatted_address ?? null,
+        maps_url: computedMapsUrl ?? null,
+        location_source: location_source || 'manual',
         contact_email: contact_email || req.currentUser!.email,
         contact_phone: contact_phone || null,
         social_links: social_links || { instagram: '', facebook: '', twitter: '', whatsapp: '' },
         selected_template_id: selected_template_id || 'obsidian-classic',
+        is_default: is_default ?? false,
       });
+
+      realtimeService.broadcast(newStore.id, 'STORE_UPDATED', { store: newStore });
 
       res.status(201).json({
         message: 'Store created successfully',
         store: newStore,
+        formattedStore: toFrontendStore(newStore),
       });
     } catch (err) {
       next(err);
@@ -150,13 +219,16 @@ router.get(
   requireAuth,
   verifyStoreOwnership,
   async (req: AuthenticatedRequest, res) => {
-    res.status(200).json({ store: req.validatedStore });
+    res.status(200).json({
+      store: req.validatedStore,
+      formattedStore: req.validatedStore ? toFrontendStore(req.validatedStore) : null,
+    });
   }
 );
 
 /**
  * PATCH /api/stores/:id
- * Updates store details & branding
+ * Updates store details & branding (Slug remains stable unless explicitly instructed)
  */
 router.patch(
   '/:id',
@@ -166,9 +238,106 @@ router.patch(
   async (req: AuthenticatedRequest, res, next) => {
     try {
       const updated = await dataStore.updateStore(req.params.id, req.body);
+      realtimeService.broadcast(updated.id, 'STORE_UPDATED', { store: updated });
+
       res.status(200).json({
         message: 'Store updated successfully',
         store: updated,
+        formattedStore: toFrontendStore(updated),
+      });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
+/**
+ * PATCH /api/stores/:id/location
+ * Updates Google Maps location & coordinates
+ */
+router.patch(
+  '/:id/location',
+  requireAuth,
+  verifyStoreOwnership,
+  validateRequest({ body: updateLocationSchema }),
+  async (req: AuthenticatedRequest, res, next) => {
+    try {
+      const { latitude, longitude, placeId, formattedAddress, mapsUrl, locationSource } = req.body;
+
+      const safeMapsUrl = mapsUrl || locationService.generateMapsUrl(latitude, longitude);
+
+      const updated = await dataStore.updateStore(req.params.id, {
+        latitude,
+        longitude,
+        place_id: placeId || null,
+        formatted_address: formattedAddress || null,
+        maps_url: safeMapsUrl,
+        location_source: locationSource || 'google_maps',
+        address_method: 'map',
+      });
+
+      realtimeService.broadcast(updated.id, 'STORE_UPDATED', { store: updated });
+
+      res.status(200).json({
+        success: true,
+        message: 'Store location updated successfully',
+        location: {
+          latitude: updated.latitude,
+          longitude: updated.longitude,
+          placeId: updated.place_id,
+          formattedAddress: updated.formatted_address,
+          mapsUrl: updated.maps_url,
+          locationSource: updated.location_source,
+        },
+        store: updated,
+      });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
+/**
+ * DELETE /api/stores/:id/products
+ * Clears all products from the store
+ */
+router.delete(
+  '/:id/products',
+  requireAuth,
+  verifyStoreOwnership,
+  async (req: AuthenticatedRequest, res, next) => {
+    try {
+      const deletedCount = await dataStore.clearStoreProducts(req.params.id);
+      realtimeService.broadcast(req.params.id, 'PRODUCT_DELETED', { cleared: true, count: deletedCount });
+
+      res.status(200).json({
+        success: true,
+        message: `Successfully cleared ${deletedCount} products from store`,
+        clearedCount: deletedCount,
+      });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
+/**
+ * DELETE /api/stores/:id/orders
+ * Clears all orders from the store
+ */
+router.delete(
+  '/:id/orders',
+  requireAuth,
+  verifyStoreOwnership,
+  async (req: AuthenticatedRequest, res, next) => {
+    try {
+      const deletedCount = await dataStore.clearStoreOrders(req.params.id);
+      realtimeService.broadcast(req.params.id, 'ORDER_DELETED', { cleared: true, count: deletedCount });
+
+      res.status(200).json({
+        success: true,
+        message: `Successfully cleared ${deletedCount} orders from store`,
+        clearedCount: deletedCount,
       });
     } catch (err) {
       next(err);
@@ -202,12 +371,13 @@ router.post(
         category,
       });
 
-      // If user uploaded a logo or banner, optionally update the store immediately
       if (category === 'logo') {
         await dataStore.updateStore(req.params.id, { logo_url: result.url });
       } else if (category === 'banner') {
         await dataStore.updateStore(req.params.id, { banner_url: result.url });
       }
+
+      realtimeService.broadcast(req.params.id, 'STORE_UPDATED', { category, url: result.url });
 
       res.status(200).json({
         message: 'Asset uploaded successfully',
@@ -237,6 +407,8 @@ router.post(
       const updated = await dataStore.updateStore(req.params.id, {
         selected_template_id: template.id,
       });
+
+      realtimeService.broadcast(updated.id, 'STORE_UPDATED', { store: updated });
 
       res.status(200).json({
         message: 'Template selected successfully',

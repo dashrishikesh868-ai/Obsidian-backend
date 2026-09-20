@@ -21,6 +21,9 @@ const envSchema = z.object({
   VERCEL_API_TOKEN: z.string().default('sample_vercel_token'),
   VERCEL_TEAM_ID: z.string().optional(),
   VERCEL_PROJECT_BASE_DOMAIN: z.string().default('obsidian.store'),
+
+  // Google Maps Integration
+  GOOGLE_MAPS_API_KEY: z.string().optional().default(''),
 });
 
 const parsedEnv = envSchema.safeParse(process.env);

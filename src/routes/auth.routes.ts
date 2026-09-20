@@ -4,7 +4,7 @@ import { requireAuth } from '../middleware/auth.js';
 import { validateRequest } from '../middleware/validate.js';
 import { AuthenticatedRequest } from '../types/index.js';
 import { getSupabaseClient, isLiveSupabaseConfigured } from '../services/supabase.js';
-import { dataStore } from '../services/dataStore.js';
+import { dataStore, emailToDeterministicUuid } from '../services/dataStore.js';
 
 const router = Router();
 
@@ -30,8 +30,8 @@ router.post(
     const { email, password, full_name } = req.body;
 
     if (!isLiveSupabaseConfigured()) {
-      // Mock / Offline dev mode
-      const mockId = `user_${Date.now()}`;
+      // Mock / Offline dev mode - deterministic UUID ensures same email = same user
+      const mockId = emailToDeterministicUuid(email);
       const mockName = full_name || email.split('@')[0];
       const user = await dataStore.upsertUser({
         id: mockId,
@@ -125,9 +125,10 @@ router.post(
     const { email, password } = req.body;
 
     if (!isLiveSupabaseConfigured()) {
-      // Mock / Offline dev mode
-      const mockId = `user_${Date.now()}`;
-      const mockName = email.split('@')[0];
+      // Mock / Offline dev mode - look up existing user or deterministic UUID
+      const existingUser = await dataStore.getUserByEmail(email);
+      const mockId = existingUser?.id || emailToDeterministicUuid(email);
+      const mockName = existingUser?.full_name || email.split('@')[0];
       const user = await dataStore.upsertUser({
         id: mockId,
         email,
