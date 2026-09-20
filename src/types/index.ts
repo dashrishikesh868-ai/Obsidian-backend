@@ -238,11 +238,13 @@ export function toFrontendProduct(product: ProductRecord): FrontendProductDTO & 
   const numericId =
     product.client_id !== undefined && product.client_id !== null
       ? Number(product.client_id)
-      : generateNumericId(product.id);
+      : typeof product.id === 'number'
+      ? product.id
+      : generateNumericId(String(product.id));
 
   return {
     id: numericId,
-    backendId: product.id,
+    backendId: String(product.id),
     name: product.name,
     price: Number(product.price),
     stock: Number(product.stock ?? 0),
@@ -276,11 +278,13 @@ export function toFrontendOrder(
   const numericId =
     order.client_id !== undefined && order.client_id !== null
       ? Number(order.client_id)
-      : generateNumericId(order.id);
+      : typeof order.id === 'number'
+      ? order.id
+      : generateNumericId(String(order.id));
 
   return {
     id: numericId,
-    backendId: order.id,
+    backendId: String(order.id),
     customerName: order.customer_name,
     customer_name: order.customer_name,
     productName: order.product_name,
@@ -297,20 +301,24 @@ export function toFrontendOrder(
 }
 
 export function toFrontendStore(store: StoreRecord): FrontendStoreDTO {
+  const resolvedName = store.name || (store as any).shop_name || 'My Store';
+  const resolvedAddress = store.address || (store as any).location || null;
+  const resolvedOwner = (store as any).owner_name || null;
+
   return {
     id: store.id,
-    name: store.name,
-    shopName: store.name,
-    slug: store.slug,
-    businessType: store.business_type,
+    name: resolvedName,
+    shopName: resolvedName,
+    slug: store.slug || `store-${store.id.substring(0, 8)}`,
+    businessType: store.business_type || 'retail',
     customBusinessType: store.custom_business_type || null,
     customOptions: Array.isArray(store.custom_options) ? store.custom_options : [],
     description: store.description || null,
     currency: store.currency || '₹',
     storeCurrency: store.currency || '₹',
     addressMethod: store.address_method || 'manual',
-    shopAddress: store.address || null,
-    address: store.address || null,
+    shopAddress: resolvedAddress,
+    address: resolvedAddress,
     latitude: store.latitude !== undefined && store.latitude !== null ? Number(store.latitude) : null,
     longitude: store.longitude !== undefined && store.longitude !== null ? Number(store.longitude) : null,
     placeId: store.place_id || null,
@@ -325,7 +333,7 @@ export function toFrontendStore(store: StoreRecord): FrontendStoreDTO {
     selectedTemplateId: store.selected_template_id || 'obsidian-classic',
     liveUrl: store.live_url || null,
     vercelProjectId: store.vercel_project_id || null,
-    isDefault: store.is_default || false,
+    isDefault: store.is_default !== undefined ? store.is_default : true,
     createdAt: store.created_at,
     updatedAt: store.updated_at,
   };

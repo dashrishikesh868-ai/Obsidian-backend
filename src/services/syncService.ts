@@ -123,21 +123,25 @@ export const syncService = {
       }
     }
 
-    // 3. Upsert products idempotently using client_id
+    // 3. Upsert products idempotently using id or name
     const existingProducts = await dataStore.getProductsByStoreId(defaultStore.id);
-    const existingProductByClientId = new Map<number, string>();
+    const existingProductById = new Map<string, string>();
+    const existingProductByName = new Map<string, string>();
     for (const ep of existingProducts) {
-      if (ep.client_id !== undefined && ep.client_id !== null) {
-        existingProductByClientId.set(Number(ep.client_id), ep.id);
-      }
+      existingProductById.set(String(ep.id), String(ep.id));
+      if (ep.client_id) existingProductById.set(String(ep.client_id), String(ep.id));
+      existingProductByName.set(ep.name.toLowerCase().trim(), String(ep.id));
     }
 
     if (Array.isArray(data.products) && data.products.length > 0) {
       for (const p of data.products) {
-        const clientId = Number(p.id) || generateNumericId(p.name);
+        const pIdStr = String(p.id);
+        const pNameKey = (p.name || '').toLowerCase().trim();
+        const existingId = existingProductById.get(pIdStr) || existingProductByName.get(pNameKey);
+
         const productPayload = {
           store_id: defaultStore.id,
-          client_id: clientId,
+          client_id: Number(p.id) || generateNumericId(p.name),
           name: p.name || 'Untitled Product',
           price: Number(p.price) || 0,
           discount_price: p.discountPrice !== undefined && p.discountPrice !== null ? Number(p.discountPrice) : null,
@@ -149,50 +153,46 @@ export const syncService = {
           status: p.status || 'active',
         };
 
-        const existingId = existingProductByClientId.get(clientId);
         if (existingId) {
           await dataStore.updateProduct(existingId, productPayload);
         } else {
           const created = await dataStore.createProduct(productPayload);
-          existingProductByClientId.set(clientId, created.id);
+          existingProductById.set(String(created.id), String(created.id));
+          existingProductByName.set(created.name.toLowerCase().trim(), String(created.id));
         }
       }
     }
 
-    // 4. Upsert orders idempotently using client_id
+    // 4. Upsert orders idempotently using id or customer/product combination
     const existingOrders = await dataStore.getOrdersByStoreId(defaultStore.id);
-    const existingOrderClientIds = new Set<number>();
+    const existingOrderKeys = new Set<string>();
     for (const eo of existingOrders) {
-      if (eo.client_id !== undefined && eo.client_id !== null) {
-        existingOrderClientIds.add(Number(eo.client_id));
-      }
+      existingOrderKeys.add(String(eo.id));
+      if (eo.client_id) existingOrderKeys.add(String(eo.client_id));
+      existingOrderKeys.add(`${eo.customer_name}_${eo.product_name}_${eo.total_price}`.toLowerCase());
     }
 
     if (Array.isArray(data.orders) && data.orders.length > 0) {
       for (const o of data.orders) {
-        const orderClientId = Number(o.id) || generateNumericId(o.customerName + o.date);
-        if (existingOrderClientIds.has(orderClientId)) {
+        const orderKey = String(o.id);
+        const comboKey = `${o.customerName}_${o.productName}_${o.totalPrice}`.toLowerCase();
+        if (existingOrderKeys.has(orderKey) || existingOrderKeys.has(comboKey)) {
           continue; // Do not duplicate already recorded order
         }
 
-        // Resolve internal product UUID if possible
-        const productClientId = Number(o.productId);
-        const resolvedProductId = !isNaN(productClientId)
-          ? existingProductByClientId.get(productClientId) || null
-          : null;
-
         await dataStore.createOrder({
           store_id: defaultStore.id,
-          client_id: orderClientId,
-          product_id: resolvedProductId,
+          client_id: Number(o.id) || generateNumericId(o.customerName + o.date),
           customer_name: o.customerName || 'Customer',
           product_name: o.productName || 'Ordered Item',
+          product_id: o.productId ? String(o.productId) : null,
           quantity: Number(o.quantity) || 1,
           total_price: Number(o.totalPrice) || 0,
           status: o.status || 'completed',
           order_date: o.date || new Date().toISOString(),
         });
-        existingOrderClientIds.add(orderClientId);
+        existingOrderKeys.add(orderKey);
+        existingOrderKeys.add(comboKey);
       }
     }
 
