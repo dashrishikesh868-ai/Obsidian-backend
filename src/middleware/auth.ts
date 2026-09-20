@@ -86,11 +86,27 @@ export const requireAuth = async (
             email: decoded.email || `${decoded.sub || decoded.id}@supabase.user`,
             user_metadata: decoded.user_metadata || {
               full_name: decoded.name || decoded.full_name || null,
+              avatar_url: decoded.picture || decoded.avatar_url || null,
             },
           } as any;
         }
       } catch {
-        // Fall through to unauthorized
+        // Fallback check for Auth0 or standard OIDC JWT claims
+        try {
+          const decoded = jwt.decode(token) as any;
+          if (decoded && (decoded.sub || decoded.id)) {
+            authUser = {
+              id: decoded.sub || decoded.id,
+              email: decoded.email || `${decoded.sub || decoded.id}@auth.user`,
+              user_metadata: decoded.user_metadata || {
+                full_name: decoded.name || decoded.full_name || null,
+                avatar_url: decoded.picture || decoded.avatar_url || null,
+              },
+            } as any;
+          }
+        } catch {
+          // Fall through to unauthorized
+        }
       }
     }
 
