@@ -20,6 +20,8 @@ import analyticsRoutes from './routes/analytics.routes.js';
 import mapsRoutes from './routes/maps.routes.js';
 import realtimeRoutes from './routes/realtime.routes.js';
 
+import { getSupabaseClient, isLiveSupabaseConfigured } from './services/supabase.js';
+
 export function createApp(): Express {
   const app = express();
 
@@ -106,10 +108,24 @@ export function createApp(): Express {
   app.use('/api', generalRateLimiter);
 
   // Health and System Check
-  app.get('/health', (_req, res) => {
+  app.get('/health', async (_req, res) => {
+    let dbStatus = 'connected';
+    if (isLiveSupabaseConfigured()) {
+      try {
+        const client = getSupabaseClient();
+        const { error } = await client.from('stores').select('id', { head: true, count: 'exact' });
+        if (error && error.code === 'PGRST301') {
+          dbStatus = 'error';
+        }
+      } catch {
+        dbStatus = 'disconnected';
+      }
+    }
+
     res.status(200).json({
-      status: 'healthy',
+      status: 'ok',
       service: 'obsidian-backend',
+      database: dbStatus,
       timestamp: new Date().toISOString(),
       environment: env.NODE_ENV,
     });
