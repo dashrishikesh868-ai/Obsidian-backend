@@ -1,4 +1,5 @@
 import { Response, NextFunction } from 'express';
+import jwt from 'jsonwebtoken';
 import { env } from '../config/env.js';
 import { AuthenticatedRequest } from '../types/index.js';
 import { dataStore } from '../services/dataStore.js';
@@ -74,7 +75,26 @@ export const requireAuth = async (
     const supabase = getSupabaseClient();
     const { data, error } = await supabase.auth.getUser(token);
 
-    if (error || !data?.user) {
+    let authUser = data?.user;
+
+    if (!authUser && env.SUPABASE_JWT_SECRET) {
+      try {
+        const decoded = jwt.verify(token, env.SUPABASE_JWT_SECRET) as any;
+        if (decoded && (decoded.sub || decoded.id)) {
+          authUser = {
+            id: decoded.sub || decoded.id,
+            email: decoded.email || `${decoded.sub || decoded.id}@supabase.user`,
+            user_metadata: decoded.user_metadata || {
+              full_name: decoded.name || decoded.full_name || null,
+            },
+          } as any;
+        }
+      } catch {
+        // Fall through to unauthorized
+      }
+    }
+
+    if (!authUser) {
       res.status(401).json({
         error: 'Unauthorized',
         message: 'Invalid or expired Supabase authentication token',
@@ -82,8 +102,6 @@ export const requireAuth = async (
       });
       return;
     }
-
-    const authUser = data.user;
     const userId = authUser.id;
     const email = authUser.email || `${userId}@supabase.user`;
     const fullName =
