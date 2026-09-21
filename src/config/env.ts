@@ -15,7 +15,7 @@ const envSchema = z.object({
   SUPABASE_ANON_KEY: z.string().optional(),
   SUPABASE_PUBLISHABLE_KEY: z.string().optional(),
   SUPABASE_JWT_SECRET: z.string().optional(),
-  SUPABASE_STORAGE_BUCKET: z.string().default('storefront-assets'),
+  SUPABASE_STORAGE_BUCKET: z.string().default('store-assets'),
   SUPABASE_STORAGE_ENDPOINT: z.string().optional(),
 
   // Vercel Deployment Integration

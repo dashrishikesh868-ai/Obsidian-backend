@@ -14,7 +14,7 @@ export const storageBootstrap = {
 
     try {
       const client = getSupabaseClient();
-      const bucketName = env.SUPABASE_STORAGE_BUCKET || 'storefront-assets';
+      const bucketName = env.SUPABASE_STORAGE_BUCKET || 'store-assets';
 
       const { data: buckets, error: listError } = await client.storage.listBuckets();
       if (listError) {

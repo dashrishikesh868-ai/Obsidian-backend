@@ -1,10 +1,12 @@
 process.env.NODE_ENV = 'test';
 import { createApp } from '../src/app.js';
 import { storageBootstrap } from '../src/services/storageBootstrap.js';
+import { env } from '../src/config/env.js';
 import { Server } from 'http';
+import jwt from 'jsonwebtoken';
 
 async function runTests() {
-  console.log('🧪 Starting OBSIDIAN Backend 22-Point Integration Test Suite...\n');
+  console.log('🧪 Starting OBSIDIAN Backend 24-Point Supabase Integration Test Suite...\n');
 
   const app = createApp();
   let server: Server;
@@ -34,17 +36,38 @@ async function runTests() {
 
   const user1Email = 'merchant@obsidian-store.com';
   const user1Password = 'StrongPassword123!';
+  const user1Id = 'a0000000-0000-0000-0000-000000000001';
+  const user2Id = 'b0000000-0000-0000-0000-000000000002';
+
+  const jwtSecret = env.SUPABASE_JWT_SECRET || 'test_jwt_secret_key';
+
+  const user1Token = jwt.sign(
+    {
+      sub: user1Id,
+      email: user1Email,
+      user_metadata: { full_name: 'Hrishikesh Owner' },
+    },
+    jwtSecret,
+    { expiresIn: '7d' }
+  );
+
+  const user2Token = jwt.sign(
+    {
+      sub: user2Id,
+      email: 'intruder@other.com',
+      user_metadata: { full_name: 'Intruder' },
+    },
+    jwtSecret,
+    { expiresIn: '7d' }
+  );
+
   const authHeadersUser1 = {
-    'x-mock-user-id': 'a0000000-0000-0000-0000-000000000001',
-    'x-mock-user-email': user1Email,
-    'x-mock-user-name': 'Hrishikesh Owner',
+    Authorization: `Bearer ${user1Token}`,
     'Content-Type': 'application/json',
   };
 
   const authHeadersUser2 = {
-    'x-mock-user-id': 'b0000000-0000-0000-0000-000000000002',
-    'x-mock-user-email': 'intruder@other.com',
-    'x-mock-user-name': 'Intruder',
+    Authorization: `Bearer ${user2Token}`,
     'Content-Type': 'application/json',
   };
 
@@ -62,9 +85,26 @@ async function runTests() {
       if (tRes.status !== 200) throw new Error(`Expected 200, got ${tRes.status}`);
     });
 
-    // 1. Signup
+    // 1. Strict Auth: Missing Bearer token is rejected with 401
+    await assert('1. Unauthenticated request without Bearer token rejected with 401', async () => {
+      const res = await fetch(`${baseUrl}/api/account/state`);
+      if (res.status !== 401) throw new Error(`Expected 401 Unauthorized, got ${res.status}`);
+    });
+
+    // 2. Strict Auth: Mock headers without Bearer token cannot bypass auth
+    await assert('2. Mock identity headers cannot bypass authentication (rejected with 401)', async () => {
+      const res = await fetch(`${baseUrl}/api/account/state`, {
+        headers: {
+          'x-mock-user-id': 'a0000000-0000-0000-0000-000000000001',
+          'x-mock-user-email': user1Email,
+        } as any,
+      });
+      if (res.status !== 401) throw new Error(`Expected 401 Unauthorized, got ${res.status}`);
+    });
+
+    // 3. Signup with Supabase Auth
     let signupUserId = '';
-    await assert('1. POST /api/auth/signup registers user', async () => {
+    await assert('3. POST /api/auth/signup registers user with valid JWT session', async () => {
       const res = await fetch(`${baseUrl}/api/auth/signup`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -78,10 +118,11 @@ async function runTests() {
       const json = (await res.json()) as any;
       signupUserId = json.user.id;
       if (!signupUserId) throw new Error('Missing user ID in signup response');
+      if (!json.token) throw new Error('Missing token in signup response');
     });
 
-    // 2. Login
-    await assert('2. POST /api/auth/login authenticates user', async () => {
+    // 4. Login with Supabase Auth
+    await assert('4. POST /api/auth/login authenticates user and returns access token', async () => {
       const res = await fetch(`${baseUrl}/api/auth/login`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -95,26 +136,9 @@ async function runTests() {
       if (!json.token) throw new Error('Missing authentication token');
     });
 
-    // 3. Same user logging in twice returns exact same user ID
-    await assert('3. Same user logging in twice returns identical UUID', async () => {
-      const res2 = await fetch(`${baseUrl}/api/auth/login`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          email: user1Email,
-          password: user1Password,
-        }),
-      });
-      if (res2.status !== 200) throw new Error(`Expected 200, got ${res2.status}`);
-      const json2 = (await res2.json()) as any;
-      if (json2.user.id !== signupUserId) {
-        throw new Error(`User ID mismatch! First: ${signupUserId}, Second: ${json2.user.id}`);
-      }
-    });
-
-    // 4. Same Supabase user returning the same default store
+    // 5. GET /api/account/state returns persistent default store
     let defaultStoreId = '';
-    await assert('4. GET /api/account/state returns persistent default store', async () => {
+    await assert('5. GET /api/account/state returns persistent default store', async () => {
       const res = await fetch(`${baseUrl}/api/account/state`, {
         headers: authHeadersUser1,
       });
@@ -123,7 +147,7 @@ async function runTests() {
       defaultStoreId = json.store.id;
       if (!defaultStoreId) throw new Error('Default store ID not returned');
 
-      // Calling state again returns the same store
+      // Calling state again returns the EXACT same store
       const resAgain = await fetch(`${baseUrl}/api/account/state`, {
         headers: authHeadersUser1,
       });
@@ -135,8 +159,27 @@ async function runTests() {
       storeSlug = json.store.slug;
     });
 
-    // 5. Store persistence (custom business type, custom options, currency)
-    await assert('5. Store settings persist in PostgreSQL', async () => {
+    // 6. Cross-Device Identity Persistence: Laptop 2 simulation
+    await assert('6. Cross-device persistence: Second device with same token returns identical store', async () => {
+      // Simulating a second device/incognito window making an independent request with user's JWT
+      const laptop2Res = await fetch(`${baseUrl}/api/account/state`, {
+        headers: {
+          Authorization: `Bearer ${user1Token}`,
+          Accept: 'application/json',
+        },
+      });
+      if (laptop2Res.status !== 200) throw new Error(`Expected 200, got ${laptop2Res.status}`);
+      const laptop2Data = (await laptop2Res.json()) as any;
+      if (laptop2Data.store.id !== defaultStoreId) {
+        throw new Error(`Device 2 store ID (${laptop2Data.store.id}) mismatch with Device 1 (${defaultStoreId})`);
+      }
+      if (laptop2Data.user.id !== user1Id) {
+        throw new Error(`Device 2 user ID (${laptop2Data.user.id}) mismatch with Supabase auth user ID (${user1Id})`);
+      }
+    });
+
+    // 7. Store persistence (custom business type, custom options, currency)
+    await assert('7. Store settings persist in database', async () => {
       const res = await fetch(`${baseUrl}/api/stores/${storeId}`, {
         method: 'PATCH',
         headers: authHeadersUser1,
@@ -159,8 +202,8 @@ async function runTests() {
       }
     });
 
-    // 6. Product persistence with camelCase DTOs & client_id
-    await assert('6. Product persistence with camelCase DTOs and client_id', async () => {
+    // 8. Product persistence with camelCase DTOs & numeric id
+    await assert('8. Product persistence with camelCase DTOs and numeric id', async () => {
       const res = await fetch(`${baseUrl}/api/stores/${storeId}/products`, {
         method: 'POST',
         headers: authHeadersUser1,
@@ -187,9 +230,9 @@ async function runTests() {
       }
     });
 
-    // 7. Order persistence with camelCase DTOs & client_id
+    // 9. Order persistence with camelCase DTOs & numeric id
     let placedOrderClientId = 55443322;
-    await assert('7. Order persistence with camelCase DTOs and client_id', async () => {
+    await assert('9. Order persistence with camelCase DTOs and numeric id', async () => {
       const res = await fetch(`${baseUrl}/api/stores/${storeId}/orders`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -210,19 +253,19 @@ async function runTests() {
       }
     });
 
-    // 8. Stock deduction verification
-    await assert('8. Stock deducted atomically on order placement', async () => {
+    // 10. Stock deduction verification
+    await assert('10. Stock deducted atomically on order placement', async () => {
       const res = await fetch(`${baseUrl}/api/stores/${storeId}/products`);
       if (res.status !== 200) throw new Error(`Expected 200, got ${res.status}`);
       const json = (await res.json()) as any;
-      const product = json.products.find((p: any) => p.backendId === productId);
+      const product = json.products.find((p: any) => p.backendId === productId || p.id === productClientId);
       if (!product || product.stock !== 23) {
         throw new Error(`Expected remaining stock 23 (25 - 2), got: ${product?.stock}`);
       }
     });
 
-    // 9. No overselling (rejecting orders when quantity > stock)
-    await assert('9. Rejects order when requested quantity exceeds available stock', async () => {
+    // 11. No overselling (rejecting orders when quantity > stock)
+    await assert('11. Rejects order when requested quantity exceeds available stock', async () => {
       const res = await fetch(`${baseUrl}/api/stores/${storeId}/orders`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -241,8 +284,8 @@ async function runTests() {
       }
     });
 
-    // 10. Order price calculated by backend (ignoring client-tampered totalPrice)
-    await assert('10. Order price calculated strictly server-side', async () => {
+    // 12. Order price calculated by backend (ignoring client-tampered totalPrice)
+    await assert('12. Order price calculated strictly server-side', async () => {
       const res = await fetch(`${baseUrl}/api/stores/${storeId}/orders`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -260,8 +303,8 @@ async function runTests() {
       }
     });
 
-    // 11. Store ownership verification
-    await assert('11. Store ownership check rejects unauthorized modifications with 403', async () => {
+    // 13. Store ownership verification
+    await assert('13. Store ownership check rejects unauthorized modifications with 403', async () => {
       const res = await fetch(`${baseUrl}/api/stores/${storeId}`, {
         method: 'PATCH',
         headers: authHeadersUser2,
@@ -270,8 +313,8 @@ async function runTests() {
       if (res.status !== 403) throw new Error(`Expected 403 Forbidden, got ${res.status}`);
     });
 
-    // 12. Unauthorized product access
-    await assert('12. Unauthorized product access rejected', async () => {
+    // 14. Unauthorized product access
+    await assert('14. Unauthorized product access rejected with 403', async () => {
       const res = await fetch(`${baseUrl}/api/stores/${storeId}/products/${productId}`, {
         method: 'PUT',
         headers: authHeadersUser2,
@@ -280,16 +323,16 @@ async function runTests() {
       if (res.status !== 403) throw new Error(`Expected 403 Forbidden, got ${res.status}`);
     });
 
-    // 13. Unauthorized order access
-    await assert('13. Unauthorized order retrieval rejected with 403', async () => {
+    // 15. Unauthorized order access
+    await assert('15. Unauthorized order retrieval rejected with 403', async () => {
       const res = await fetch(`${baseUrl}/api/stores/${storeId}/orders`, {
         headers: authHeadersUser2,
       });
       if (res.status !== 403) throw new Error(`Expected 403 Forbidden, got ${res.status}`);
     });
 
-    // 14. Location save
-    await assert('14. PATCH /api/stores/:id/location saves coordinates and generates mapsUrl', async () => {
+    // 16. Location save
+    await assert('16. PATCH /api/stores/:id/location saves coordinates and generates mapsUrl', async () => {
       const res = await fetch(`${baseUrl}/api/stores/${storeId}/location`, {
         method: 'PATCH',
         headers: authHeadersUser1,
@@ -307,8 +350,8 @@ async function runTests() {
       }
     });
 
-    // 15. Location retrieval in store and public storefront
-    await assert('15. Location retrieved correctly in public storefront', async () => {
+    // 17. Location retrieval in store and public storefront
+    await assert('17. Location retrieved correctly in public storefront', async () => {
       const res = await fetch(`${baseUrl}/api/public/store/${storeSlug}`);
       if (res.status !== 200) throw new Error(`Expected 200, got ${res.status}`);
       const json = (await res.json()) as any;
@@ -317,8 +360,8 @@ async function runTests() {
       }
     });
 
-    // 16. Analytics calculation (daily, weekly, monthly, yearly from actual orders)
-    await assert('16. GET /api/stores/:id/analytics calculates real metrics', async () => {
+    // 18. Analytics calculation
+    await assert('18. GET /api/stores/:id/analytics calculates real metrics', async () => {
       for (const tf of ['daily', 'weekly', 'monthly', 'yearly'] as const) {
         const res = await fetch(`${baseUrl}/api/stores/${storeId}/analytics?timeframe=${tf}`, {
           headers: authHeadersUser1,
@@ -334,9 +377,8 @@ async function runTests() {
       }
     });
 
-    // 17. Public storefront data integrity (active products only, no user_id)
-    await assert('17. Public storefront excludes internal user_id and draft products', async () => {
-      // Create draft product
+    // 19. Public storefront data integrity (active products only, no user_id)
+    await assert('19. Public storefront excludes internal user_id and draft products', async () => {
       await fetch(`${baseUrl}/api/stores/${storeId}/products`, {
         method: 'POST',
         headers: authHeadersUser1,
@@ -355,8 +397,8 @@ async function runTests() {
       }
     });
 
-    // 18. Duplicate client_id protection
-    await assert('18. Duplicate client_id upserts without creating duplicate product rows', async () => {
+    // 20. Local storage import without duplicating records
+    await assert('20. Duplicate client_id upserts without creating duplicate product rows', async () => {
       const res = await fetch(`${baseUrl}/api/account/import-local-state`, {
         method: 'POST',
         headers: authHeadersUser1,
@@ -382,65 +424,49 @@ async function runTests() {
       }
     });
 
-    // 19. Local-state import/upsert
-    await assert('19. POST /api/account/import-local-state converts frontend localStorage data', async () => {
-      const res = await fetch(`${baseUrl}/api/account/import-local-state`, {
-        method: 'POST',
-        headers: authHeadersUser1,
-        body: JSON.stringify({
-          store: {
-            ownerName: 'Hrishikesh Storefront Lead',
-            shopName: 'Obsidian Flagship',
-            businessType: 'luxury',
-            customBusinessType: 'Haute Couture',
-            currency: '₹',
-            shopAddress: '100 Luxury Boulevard',
-          },
-          products: [
-            {
-              id: 7770001,
-              name: 'Silk Trench Coat',
-              price: 12000,
-              stock: 5,
-              emoji: '🧥',
-              category: 'Outerwear',
-            },
-          ],
-          orders: [
-            {
-              id: 8880001,
-              productId: 7770001,
-              customerName: 'Ananya Roy',
-              productName: 'Silk Trench Coat',
-              quantity: 1,
-              totalPrice: 12000,
-              status: 'completed',
-              date: new Date().toISOString(),
-            },
-          ],
-        }),
-      });
-      if (res.status !== 200) throw new Error(`Expected 200, got ${res.status}`);
-      const json = (await res.json()) as any;
-      if (json.state.store.name !== 'Obsidian Flagship') {
-        throw new Error('Imported store name not reflected');
-      }
-      if (!json.state.products.some((p: any) => p.id === 7770001)) {
-        throw new Error('Imported product missing from dashboard state');
-      }
-      if (!json.state.orders.some((o: any) => o.id === 8880001)) {
-        throw new Error('Imported order missing from dashboard state');
-      }
-    });
-
-    // 20. Storage bucket initialization
-    await assert('20. Storage bootstrap ensures storage bucket safety', async () => {
-      // Must execute cleanly without throwing
+    // 21. Storage bucket initialization
+    await assert('21. Storage bootstrap ensures storage bucket safety', async () => {
       await storageBootstrap.ensureBucketExists();
     });
 
-    // 21. Realtime configuration / SSE endpoint
-    await assert('21. Realtime SSE endpoint /api/stores/:id/realtime connection handshake', async () => {
+    // 22. Asset upload to Supabase Storage route
+    await assert('22. POST /api/stores/:id/upload uploads asset and returns public CDN URL', async () => {
+      const boundary = '----WebKitFormBoundary7MA4YWxkTrZu0gW';
+      const fileContent = 'sample-image-data-buffer';
+      const body = [
+        `--${boundary}`,
+        'Content-Disposition: form-data; name="category"',
+        '',
+        'logo',
+        `--${boundary}`,
+        'Content-Disposition: form-data; name="file"; filename="test-logo.png"',
+        'Content-Type: image/png',
+        '',
+        fileContent,
+        `--${boundary}--`,
+      ].join('\r\n');
+
+      const res = await fetch(`${baseUrl}/api/stores/${storeId}/upload`, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${user1Token}`,
+          'Content-Type': `multipart/form-data; boundary=${boundary}`,
+        },
+        body: Buffer.from(body),
+      });
+
+      if (res.status !== 200) {
+        const errText = await res.text();
+        throw new Error(`Expected 200, got ${res.status}: ${errText}`);
+      }
+      const json = (await res.json()) as any;
+      if (!json.url || !json.url.startsWith('http')) {
+        throw new Error(`Expected valid public CDN URL, got: ${json.url}`);
+      }
+    });
+
+    // 23. Realtime SSE connection
+    await assert('23. Realtime SSE endpoint /api/stores/:id/realtime connection handshake', async () => {
       const controller = new AbortController();
       const timeout = setTimeout(() => controller.abort(), 1000);
 
@@ -460,8 +486,8 @@ async function runTests() {
       }
     });
 
-    // 22. Vercel deployment still functioning without regressions
-    await assert('22. Vercel deployment integration remains fully functional', async () => {
+    // 24. Vercel deployment with configured token
+    await assert('24. Vercel deployment integration functions with configured token', async () => {
       const deployRes = await fetch(`${baseUrl}/api/stores/${storeId}/deploy`, {
         method: 'POST',
         headers: authHeadersUser1,

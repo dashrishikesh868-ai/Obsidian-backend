@@ -85,9 +85,6 @@ export function createApp(): Express {
       allowedHeaders: [
         'Content-Type',
         'Authorization',
-        'x-mock-user-id',
-        'x-mock-user-email',
-        'x-mock-user-name',
         'Accept',
         'Origin',
         'X-Requested-With',

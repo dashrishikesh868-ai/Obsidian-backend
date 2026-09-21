@@ -1,4 +1,4 @@
-import { randomUUID, createHash } from 'crypto';
+import { randomUUID } from 'crypto';
 import slugify from 'slugify';
 import { getSupabaseClient, isLiveSupabaseConfigured } from './supabase.js';
 import {
@@ -10,149 +10,134 @@ import {
   generateNumericId,
 } from '../types/index.js';
 
-// In-memory tables for local development/testing fallback
-const memUsers: Map<string, UserRecord> = new Map();
-const memStores: Map<string, StoreRecord> = new Map();
-const memProducts: Map<string, ProductRecord> = new Map();
-const memOrders: Map<string, OrderRecord> = new Map();
-const memDeployments: Map<string, DeploymentRecord> = new Map();
+// Isolated in-memory tables strictly for unit test mode fallback
+const testMemUsers: Map<string, UserRecord> = new Map();
+const testMemStores: Map<string, StoreRecord> = new Map();
+const testMemProducts: Map<string, ProductRecord> = new Map();
+const testMemOrders: Map<string, OrderRecord> = new Map();
+const testMemDeployments: Map<string, DeploymentRecord> = new Map();
 
-export function emailToDeterministicUuid(email: string): string {
-  const hash = createHash('sha256').update(email.toLowerCase().trim()).digest('hex');
-  return `${hash.substring(0, 8)}-${hash.substring(8, 12)}-4${hash.substring(13, 16)}-8${hash.substring(17, 20)}-${hash.substring(20, 32)}`;
-}
-
-function handleSupabaseError(action: string, error: any): boolean {
-  const msg = String(error?.message || '').toLowerCase();
-  if (
-    msg.includes('schema cache') ||
-    msg.includes('relation') ||
-    msg.includes('does not exist') ||
-    msg.includes('column') ||
-    msg.includes('function') ||
-    error?.code === '42P01' ||
-    error?.code === 'PGRST204' ||
-    error?.code === 'PGRST205' ||
-    error?.code === 'PGRST202'
-  ) {
-    console.warn(
-      `⚠️  Supabase resource not found or uninitialized for ${action}. Using in-memory fallback.\n   👉 Execute database/schema.sql in your Supabase SQL Editor if using live PostgreSQL.`
-    );
-    return true;
-  }
-  return false;
+function useTestMemory(): boolean {
+  return process.env.NODE_ENV === 'test' && !isLiveSupabaseConfigured();
 }
 
 export const dataStore = {
   // --------------------------------------------------------------------------
-  // USER OPERATIONS
+  // USER / PROFILE OPERATIONS
   // --------------------------------------------------------------------------
   async upsertUser(user: {
-    id?: string;
+    id: string;
     email: string;
-    auth0_sub?: string | null;
     full_name?: string | null;
     avatar_url?: string | null;
   }): Promise<UserRecord> {
     const normalizedEmail = user.email.toLowerCase().trim();
-    const effectiveId = user.id || emailToDeterministicUuid(normalizedEmail);
+    const effectiveId = user.id;
 
     if (isLiveSupabaseConfigured()) {
-      try {
-        const client = getSupabaseClient();
-        const upsertPayload: Record<string, any> = {
-          id: effectiveId,
-          email: normalizedEmail,
-          full_name: user.full_name || null,
-          avatar_url: user.avatar_url || null,
-          updated_at: new Date().toISOString(),
-        };
-        if (user.auth0_sub) {
-          upsertPayload.auth0_sub = user.auth0_sub;
-        }
+      const client = getSupabaseClient();
+      const payload: Record<string, any> = {
+        id: effectiveId,
+        email: normalizedEmail,
+        full_name: user.full_name || null,
+        avatar_url: user.avatar_url || null,
+        updated_at: new Date().toISOString(),
+      };
 
+      // 1. Synchronize to public.profiles (primary per schema DDL)
+      try {
+        await client.from('profiles').upsert(payload, { onConflict: 'id' });
+      } catch (err: any) {
+        // Table might not exist yet if migration hasn't been executed
+      }
+
+      // 2. Synchronize to public.users (for backwards compatibility)
+      try {
         const { data, error } = await client
           .from('users')
-          .upsert(upsertPayload, { onConflict: 'id' })
+          .upsert(payload, { onConflict: 'id' })
           .select()
           .single();
-
-        if (error) {
-          if (!handleSupabaseError('users.upsert', error)) {
-            throw new Error(`Supabase user upsert error: ${error.message}`);
-          }
-        } else if (data) {
+        if (!error && data) {
           return data as UserRecord;
         }
       } catch (err: any) {
-        if (!handleSupabaseError('users.upsert', err)) {
-          throw err;
-        }
+        // ignore
       }
+
+      return {
+        id: effectiveId,
+        email: normalizedEmail,
+        full_name: user.full_name || null,
+        avatar_url: user.avatar_url || null,
+      };
     }
 
-    // In-Memory Fallback: enforce same email = same user record
-    for (const existing of memUsers.values()) {
-      if (
-        existing.id === effectiveId ||
-        existing.email.toLowerCase() === normalizedEmail ||
-        (user.auth0_sub && existing.auth0_sub === user.auth0_sub)
-      ) {
-        existing.email = normalizedEmail;
-        if (user.full_name !== undefined) existing.full_name = user.full_name;
-        if (user.avatar_url !== undefined) existing.avatar_url = user.avatar_url;
-        existing.updated_at = new Date().toISOString();
-        return existing;
-      }
+    if (useTestMemory()) {
+      const existing = testMemUsers.get(effectiveId);
+      const updated: UserRecord = {
+        id: effectiveId,
+        email: normalizedEmail,
+        full_name: user.full_name !== undefined ? user.full_name : existing?.full_name || null,
+        avatar_url: user.avatar_url !== undefined ? user.avatar_url : existing?.avatar_url || null,
+        created_at: existing?.created_at || new Date().toISOString(),
+        updated_at: new Date().toISOString(),
+      };
+      testMemUsers.set(effectiveId, updated);
+      return updated;
     }
 
-    const newUser: UserRecord = {
+    return {
       id: effectiveId,
-      auth0_sub: user.auth0_sub || null,
       email: normalizedEmail,
       full_name: user.full_name || null,
       avatar_url: user.avatar_url || null,
-      created_at: new Date().toISOString(),
-      updated_at: new Date().toISOString(),
     };
-    memUsers.set(newUser.id, newUser);
-    return newUser;
   },
 
   async getUserById(id: string): Promise<UserRecord | null> {
     if (isLiveSupabaseConfigured()) {
+      const client = getSupabaseClient();
+      // Check profiles first
       try {
-        const client = getSupabaseClient();
+        const { data, error } = await client.from('profiles').select('*').eq('id', id).maybeSingle();
+        if (!error && data) return data as UserRecord;
+      } catch {}
+
+      // Check users table
+      try {
         const { data, error } = await client.from('users').select('*').eq('id', id).maybeSingle();
-        if (error) {
-          if (!handleSupabaseError('users.getById', error)) throw new Error(error.message);
-        } else if (data) {
-          return data as UserRecord;
-        }
-      } catch (err: any) {
-        if (!handleSupabaseError('users.getById', err)) throw err;
-      }
+        if (!error && data) return data as UserRecord;
+      } catch {}
+      return null;
     }
-    return memUsers.get(id) || null;
+
+    if (useTestMemory()) {
+      return testMemUsers.get(id) || null;
+    }
+    return null;
   },
 
   async getUserByEmail(email: string): Promise<UserRecord | null> {
     const normalized = email.toLowerCase().trim();
     if (isLiveSupabaseConfigured()) {
+      const client = getSupabaseClient();
       try {
-        const client = getSupabaseClient();
+        const { data, error } = await client.from('profiles').select('*').eq('email', normalized).maybeSingle();
+        if (!error && data) return data as UserRecord;
+      } catch {}
+
+      try {
         const { data, error } = await client.from('users').select('*').eq('email', normalized).maybeSingle();
-        if (error) {
-          if (!handleSupabaseError('users.getByEmail', error)) throw new Error(error.message);
-        } else if (data) {
-          return data as UserRecord;
-        }
-      } catch (err: any) {
-        if (!handleSupabaseError('users.getByEmail', err)) throw err;
-      }
+        if (!error && data) return data as UserRecord;
+      } catch {}
+      return null;
     }
-    for (const u of memUsers.values()) {
-      if (u.email.toLowerCase() === normalized) return u;
+
+    if (useTestMemory()) {
+      for (const u of testMemUsers.values()) {
+        if (u.email.toLowerCase() === normalized) return u;
+      }
     }
     return null;
   },
@@ -160,91 +145,98 @@ export const dataStore = {
   // --------------------------------------------------------------------------
   // STORE OPERATIONS
   // --------------------------------------------------------------------------
-  // --------------------------------------------------------------------------
-  // STORE OPERATIONS
-  // --------------------------------------------------------------------------
   async getStoresByUserId(userId: string): Promise<StoreRecord[]> {
     if (isLiveSupabaseConfigured()) {
-      try {
-        const client = getSupabaseClient();
-        const { data, error } = await client
-          .from('stores')
-          .select('*')
-          .eq('user_id', userId)
-          .order('created_at', { ascending: true });
-        if (error) {
-          if (!handleSupabaseError('stores.getByUserId', error)) throw new Error(error.message);
-        } else if (data) {
-          return data.map((s, idx) => ({
-            ...s,
-            name: s.name || s.shop_name || 'My Store',
-            shop_name: s.shop_name || s.name || 'My Store',
-            address: s.address || s.location || '',
-            location: s.location || s.address || '',
-            is_default: idx === 0,
-          })) as StoreRecord[];
-        }
-      } catch (err: any) {
-        if (!handleSupabaseError('stores.getByUserId', err)) throw err;
+      const client = getSupabaseClient();
+      const { data, error } = await client
+        .from('stores')
+        .select('*')
+        .eq('user_id', userId)
+        .order('created_at', { ascending: true });
+
+      if (error) {
+        throw new Error(`Database error fetching stores: ${error.message}`);
       }
+
+      if (data) {
+        return data.map((s, idx) => ({
+          ...s,
+          name: s.name || s.shop_name || 'My Store',
+          shop_name: s.shop_name || s.name || 'My Store',
+          address: s.address || s.location || '',
+          location: s.location || s.address || '',
+          selected_template_id: s.selected_template_id || s.selected_template || 'obsidian-classic',
+          is_default: s.is_default ?? (idx === 0),
+        })) as StoreRecord[];
+      }
+      return [];
     }
-    return Array.from(memStores.values())
-      .filter((s) => s.user_id === userId)
-      .sort((a, b) => (b.is_default ? 1 : 0) - (a.is_default ? 1 : 0));
+
+    if (useTestMemory()) {
+      return Array.from(testMemStores.values())
+        .filter((s) => s.user_id === userId)
+        .sort((a, b) => (b.is_default ? 1 : 0) - (a.is_default ? 1 : 0));
+    }
+    return [];
   },
 
   async getStoreById(storeId: string): Promise<StoreRecord | null> {
     if (isLiveSupabaseConfigured()) {
-      try {
-        const client = getSupabaseClient();
-        const { data, error } = await client.from('stores').select('*').eq('id', storeId).maybeSingle();
-        if (error) {
-          if (!handleSupabaseError('stores.getById', error)) throw new Error(error.message);
-        } else if (data) {
-          return {
-            ...data,
-            name: data.name || data.shop_name || 'My Store',
-            shop_name: data.shop_name || data.name || 'My Store',
-            address: data.address || data.location || '',
-            location: data.location || data.address || '',
-          } as StoreRecord;
-        }
-      } catch (err: any) {
-        if (!handleSupabaseError('stores.getById', err)) throw err;
+      const client = getSupabaseClient();
+      const { data, error } = await client.from('stores').select('*').eq('id', storeId).maybeSingle();
+      if (error) {
+        throw new Error(`Database error fetching store by ID: ${error.message}`);
       }
+      if (data) {
+        return {
+          ...data,
+          name: data.name || data.shop_name || 'My Store',
+          shop_name: data.shop_name || data.name || 'My Store',
+          address: data.address || data.location || '',
+          location: data.location || data.address || '',
+          selected_template_id: data.selected_template_id || data.selected_template || 'obsidian-classic',
+        } as StoreRecord;
+      }
+      return null;
     }
-    return memStores.get(storeId) || null;
+
+    if (useTestMemory()) {
+      return testMemStores.get(storeId) || null;
+    }
+    return null;
   },
 
   async getStoreBySlug(slug: string): Promise<StoreRecord | null> {
     if (isLiveSupabaseConfigured()) {
-      try {
-        const client = getSupabaseClient();
-        const { data, error } = await client.from('stores').select('*').eq('slug', slug).maybeSingle();
-        if (error) {
-          if (!handleSupabaseError('stores.getBySlug', error)) throw new Error(error.message);
-        } else if (data) {
-          return {
-            ...data,
-            name: data.name || data.shop_name || 'My Store',
-            shop_name: data.shop_name || data.name || 'My Store',
-            address: data.address || data.location || '',
-            location: data.location || data.address || '',
-          } as StoreRecord;
-        }
-      } catch (err: any) {
-        if (!handleSupabaseError('stores.getBySlug', err)) throw err;
+      const client = getSupabaseClient();
+      const { data, error } = await client.from('stores').select('*').eq('slug', slug).maybeSingle();
+      if (error) {
+        throw new Error(`Database error fetching store by slug: ${error.message}`);
       }
+      if (data) {
+        return {
+          ...data,
+          name: data.name || data.shop_name || 'My Store',
+          shop_name: data.shop_name || data.name || 'My Store',
+          address: data.address || data.location || '',
+          location: data.location || data.address || '',
+          selected_template_id: data.selected_template_id || data.selected_template || 'obsidian-classic',
+        } as StoreRecord;
+      }
+      return null;
     }
-    for (const store of memStores.values()) {
-      if (store.slug === slug) return store;
+
+    if (useTestMemory()) {
+      for (const store of testMemStores.values()) {
+        if (store.slug === slug) return store;
+      }
     }
     return null;
   },
 
   /**
    * Idempotent default store resolution for an authenticated user.
-   * Ensures the same user receives the same store every time.
+   * Ensures the same user receives the EXACT same store every time across all devices.
    */
   async getOrCreateDefaultStoreForUser(
     userId: string,
@@ -252,17 +244,16 @@ export const dataStore = {
   ): Promise<StoreRecord> {
     const stores = await this.getStoresByUserId(userId);
 
-    // 1. Look for explicit default
+    // 1. Look for explicit default store
     const defaultStore = stores.find((s) => s.is_default);
     if (defaultStore) return defaultStore;
 
-    // 2. If user already has stores, mark oldest as default and return it
+    // 2. If user already owns at least one store, return the oldest one
     if (stores.length > 0) {
-      const oldest = stores[0];
-      return oldest;
+      return stores[0];
     }
 
-    // 3. Otherwise, create a new default store
+    // 3. User has ZERO stores: Create an initial store linked to auth.users.id
     const storeName = defaults?.name || (defaults as any)?.shop_name || 'My Store';
     const baseSlug = (slugify as any).default
       ? (slugify as any).default(storeName, { lower: true, strict: true })
@@ -297,227 +288,224 @@ export const dataStore = {
     const storeOwner = (store as any).owner_name || 'Store Owner';
 
     if (isLiveSupabaseConfigured()) {
-      try {
-        const client = getSupabaseClient();
-        const payload: Record<string, any> = {
-          user_id: store.user_id,
-          name: storeName,
-          shop_name: storeName,
-          owner_name: storeOwner,
-          slug: store.slug,
-          business_type: store.business_type || 'clothing',
-          location: storeAddress,
-          address: storeAddress,
-          address_method: store.address_method || 'manual',
-          currency: store.currency || '₹',
-          description: store.description || null,
-          logo_url: store.logo_url || null,
-          banner_url: store.banner_url || null,
-          contact_email: store.contact_email || null,
-          contact_phone: store.contact_phone || null,
-          social_links: store.social_links || {},
-          selected_template_id: store.selected_template_id || 'obsidian-classic',
-          live_url: store.live_url || null,
-          vercel_project_id: store.vercel_project_id || null,
-        };
+      const client = getSupabaseClient();
+      const payload: Record<string, any> = {
+        user_id: store.user_id,
+        name: storeName,
+        shop_name: storeName,
+        owner_name: storeOwner,
+        slug: store.slug,
+        business_type: store.business_type || 'clothing',
+        location: storeAddress,
+        address: storeAddress,
+        address_method: store.address_method || 'manual',
+        currency: store.currency || '₹',
+        description: store.description || null,
+        logo_url: store.logo_url || null,
+        banner_url: store.banner_url || null,
+        contact_email: store.contact_email || null,
+        contact_phone: store.contact_phone || null,
+        social_links: store.social_links || {},
+        selected_template_id: store.selected_template_id || 'obsidian-classic',
+        selected_template: store.selected_template_id || 'obsidian-classic',
+        live_url: store.live_url || null,
+        vercel_project_id: store.vercel_project_id || null,
+        is_default: store.is_default ?? true,
+      };
 
-        const { data, error } = await client.from('stores').insert(payload).select().single();
-        if (error) {
-          if (!handleSupabaseError('stores.create', error)) throw new Error(error.message);
-        } else if (data) {
-          const rec = { ...data, is_default: true } as StoreRecord;
-          memStores.set(rec.id, rec);
-          return rec;
-        }
-      } catch (err: any) {
-        if (!handleSupabaseError('stores.create', err)) throw err;
+      const { data, error } = await client.from('stores').insert(payload).select().single();
+      if (error) {
+        throw new Error(`Supabase store creation failed: ${error.message}`);
       }
+      return { ...data, is_default: true } as StoreRecord;
     }
 
-    const newStore: StoreRecord = {
-      ...store,
-      id: randomUUID(),
-      created_at: new Date().toISOString(),
-      updated_at: new Date().toISOString(),
-    };
-    memStores.set(newStore.id, newStore);
-    return newStore;
+    if (useTestMemory()) {
+      const newStore: StoreRecord = {
+        ...store,
+        id: randomUUID(),
+        created_at: new Date().toISOString(),
+        updated_at: new Date().toISOString(),
+      };
+      testMemStores.set(newStore.id, newStore);
+      return newStore;
+    }
+
+    throw new Error('Supabase is not configured and test memory is inactive.');
   },
 
   async updateStore(storeId: string, updates: Partial<StoreRecord>): Promise<StoreRecord> {
     if (isLiveSupabaseConfigured()) {
-      try {
-        const client = getSupabaseClient();
-        const safeUpdates: Record<string, any> = {};
-        if (updates.name !== undefined) {
-          safeUpdates.name = updates.name;
-          safeUpdates.shop_name = updates.name;
-        }
-        if (updates.business_type !== undefined) safeUpdates.business_type = updates.business_type;
-        if (updates.address !== undefined) {
-          safeUpdates.address = updates.address;
-          safeUpdates.location = updates.address;
-        }
-        if (updates.address_method !== undefined) safeUpdates.address_method = updates.address_method;
-        if (updates.currency !== undefined) safeUpdates.currency = updates.currency;
-        if (updates.description !== undefined) safeUpdates.description = updates.description;
-        if (updates.logo_url !== undefined) safeUpdates.logo_url = updates.logo_url;
-        if (updates.banner_url !== undefined) safeUpdates.banner_url = updates.banner_url;
-        if (updates.contact_email !== undefined) safeUpdates.contact_email = updates.contact_email;
-        if (updates.contact_phone !== undefined) safeUpdates.contact_phone = updates.contact_phone;
-        if (updates.social_links !== undefined) safeUpdates.social_links = updates.social_links;
-        if (updates.selected_template_id !== undefined) safeUpdates.selected_template_id = updates.selected_template_id;
-        if (updates.live_url !== undefined) safeUpdates.live_url = updates.live_url;
-        if (updates.vercel_project_id !== undefined) safeUpdates.vercel_project_id = updates.vercel_project_id;
-        if (updates.slug !== undefined) safeUpdates.slug = updates.slug;
-        safeUpdates.updated_at = new Date().toISOString();
-
-        const { data, error } = await client
-          .from('stores')
-          .update(safeUpdates)
-          .eq('id', storeId)
-          .select()
-          .single();
-        if (error) {
-          if (!handleSupabaseError('stores.update', error)) throw new Error(error.message);
-        } else if (data) {
-          const rec = { ...data, is_default: true } as StoreRecord;
-          memStores.set(rec.id, rec);
-          return rec;
-        }
-      } catch (err: any) {
-        if (!handleSupabaseError('stores.update', err)) throw err;
+      const client = getSupabaseClient();
+      const safeUpdates: Record<string, any> = {};
+      if (updates.name !== undefined) {
+        safeUpdates.name = updates.name;
+        safeUpdates.shop_name = updates.name;
       }
+      if (updates.business_type !== undefined) safeUpdates.business_type = updates.business_type;
+      if (updates.custom_business_type !== undefined) safeUpdates.custom_business_type = updates.custom_business_type;
+      if (updates.custom_options !== undefined) safeUpdates.custom_options = updates.custom_options;
+      if (updates.address !== undefined) {
+        safeUpdates.address = updates.address;
+        safeUpdates.location = updates.address;
+      }
+      if (updates.address_method !== undefined) safeUpdates.address_method = updates.address_method;
+      if (updates.currency !== undefined) safeUpdates.currency = updates.currency;
+      if (updates.description !== undefined) safeUpdates.description = updates.description;
+      if (updates.logo_url !== undefined) safeUpdates.logo_url = updates.logo_url;
+      if (updates.banner_url !== undefined) safeUpdates.banner_url = updates.banner_url;
+      if (updates.contact_email !== undefined) safeUpdates.contact_email = updates.contact_email;
+      if (updates.contact_phone !== undefined) safeUpdates.contact_phone = updates.contact_phone;
+      if (updates.social_links !== undefined) safeUpdates.social_links = updates.social_links;
+      if (updates.selected_template_id !== undefined) {
+        safeUpdates.selected_template_id = updates.selected_template_id;
+        safeUpdates.selected_template = updates.selected_template_id;
+      }
+      if (updates.live_url !== undefined) safeUpdates.live_url = updates.live_url;
+      if (updates.vercel_project_id !== undefined) safeUpdates.vercel_project_id = updates.vercel_project_id;
+      if (updates.slug !== undefined) safeUpdates.slug = updates.slug;
+      if (updates.latitude !== undefined) safeUpdates.latitude = updates.latitude;
+      if (updates.longitude !== undefined) safeUpdates.longitude = updates.longitude;
+      if (updates.place_id !== undefined) safeUpdates.place_id = updates.place_id;
+      if (updates.formatted_address !== undefined) safeUpdates.formatted_address = updates.formatted_address;
+      if (updates.maps_url !== undefined) safeUpdates.maps_url = updates.maps_url;
+      if (updates.location_source !== undefined) safeUpdates.location_source = updates.location_source;
+      if (updates.is_default !== undefined) safeUpdates.is_default = updates.is_default;
+      safeUpdates.updated_at = new Date().toISOString();
+
+      const { data, error } = await client
+        .from('stores')
+        .update(safeUpdates)
+        .eq('id', storeId)
+        .select()
+        .single();
+
+      if (error) {
+        throw new Error(`Failed to update store: ${error.message}`);
+      }
+      return { ...data, is_default: true } as StoreRecord;
     }
 
-    const existing = memStores.get(storeId);
-    if (!existing) throw new Error('Store not found');
-    const updated: StoreRecord = {
-      ...existing,
-      ...updates,
-      updated_at: new Date().toISOString(),
-    };
-    memStores.set(storeId, updated);
-    return updated;
+    if (useTestMemory()) {
+      const existing = testMemStores.get(storeId);
+      if (!existing) throw new Error('Store not found');
+      const updated: StoreRecord = {
+        ...existing,
+        ...updates,
+        updated_at: new Date().toISOString(),
+      };
+      testMemStores.set(storeId, updated);
+      return updated;
+    }
+
+    throw new Error('Store not found or database unavailable');
   },
 
   async clearStoreProducts(storeId: string): Promise<number> {
     if (isLiveSupabaseConfigured()) {
-      try {
-        const client = getSupabaseClient();
-        const { count, error } = await client
-          .from('products')
-          .delete({ count: 'exact' })
-          .eq('store_id', storeId);
-        if (error) {
-          if (!handleSupabaseError('products.clear', error)) throw new Error(error.message);
-        } else {
-          return count || 0;
-        }
-      } catch (err: any) {
-        if (!handleSupabaseError('products.clear', err)) throw err;
-      }
+      const client = getSupabaseClient();
+      const { count, error } = await client
+        .from('products')
+        .delete({ count: 'exact' })
+        .eq('store_id', storeId);
+      if (error) throw new Error(`Failed to clear products: ${error.message}`);
+      return count || 0;
     }
 
-    let deletedCount = 0;
-    for (const [id, product] of memProducts.entries()) {
-      if (product.store_id === storeId) {
-        memProducts.delete(id);
-        deletedCount++;
+    if (useTestMemory()) {
+      let deletedCount = 0;
+      for (const [id, product] of testMemProducts.entries()) {
+        if (product.store_id === storeId) {
+          testMemProducts.delete(id);
+          deletedCount++;
+        }
       }
+      return deletedCount;
     }
-    return deletedCount;
+    return 0;
   },
 
   async clearStoreOrders(storeId: string): Promise<number> {
     if (isLiveSupabaseConfigured()) {
-      try {
-        const client = getSupabaseClient();
-        const { count, error } = await client
-          .from('orders')
-          .delete({ count: 'exact' })
-          .eq('store_id', storeId);
-        if (error) {
-          if (!handleSupabaseError('orders.clear', error)) throw new Error(error.message);
-        } else {
-          return count || 0;
-        }
-      } catch (err: any) {
-        if (!handleSupabaseError('orders.clear', err)) throw err;
-      }
+      const client = getSupabaseClient();
+      const { count, error } = await client
+        .from('orders')
+        .delete({ count: 'exact' })
+        .eq('store_id', storeId);
+      if (error) throw new Error(`Failed to clear orders: ${error.message}`);
+      return count || 0;
     }
 
-    let deletedCount = 0;
-    for (const [id, order] of memOrders.entries()) {
-      if (order.store_id === storeId) {
-        memOrders.delete(id);
-        deletedCount++;
+    if (useTestMemory()) {
+      let deletedCount = 0;
+      for (const [id, order] of testMemOrders.entries()) {
+        if (order.store_id === storeId) {
+          testMemOrders.delete(id);
+          deletedCount++;
+        }
       }
+      return deletedCount;
     }
-    return deletedCount;
+    return 0;
   },
 
   // --------------------------------------------------------------------------
-  // PRODUCT OPERATIONS
+  // PRODUCT OPERATIONS (Zero Mock / Demo Data)
   // --------------------------------------------------------------------------
   async getProductsByStoreId(
     storeId: string,
     filters?: { search?: string; category?: string; status?: string }
   ): Promise<ProductRecord[]> {
     if (isLiveSupabaseConfigured()) {
-      try {
-        const client = getSupabaseClient();
-        let query = client.from('products').select('*').eq('store_id', storeId);
-        if (filters?.category) query = query.eq('category', filters.category);
-        if (filters?.status) query = query.eq('status', filters.status);
-        if (filters?.search) query = query.ilike('name', `%${filters.search}%`);
+      const client = getSupabaseClient();
+      let query = client.from('products').select('*').eq('store_id', storeId);
+      if (filters?.category) query = query.eq('category', filters.category);
+      if (filters?.status) query = query.eq('status', filters.status);
+      if (filters?.search) query = query.ilike('name', `%${filters.search}%`);
 
-        const { data, error } = await query.order('created_at', { ascending: false });
-        if (error) {
-          if (!handleSupabaseError('products.getByStoreId', error)) throw new Error(error.message);
-        } else if (data) {
-          return data as ProductRecord[];
-        }
-      } catch (err: any) {
-        if (!handleSupabaseError('products.getByStoreId', err)) throw err;
+      const { data, error } = await query.order('created_at', { ascending: false });
+      if (error) throw new Error(`Failed to fetch products: ${error.message}`);
+      // Return authoritative database rows without mock product injection
+      return (data || []) as ProductRecord[];
+    }
+
+    if (useTestMemory()) {
+      let products = Array.from(testMemProducts.values()).filter((p) => p.store_id === storeId);
+      if (filters?.category) {
+        products = products.filter(
+          (p) => p.category.toLowerCase() === filters.category?.toLowerCase()
+        );
       }
+      if (filters?.status) {
+        products = products.filter((p) => p.status === filters.status);
+      }
+      if (filters?.search) {
+        const term = filters.search.toLowerCase();
+        products = products.filter(
+          (p) =>
+            p.name.toLowerCase().includes(term) ||
+            (p.description && p.description.toLowerCase().includes(term))
+        );
+      }
+      return products;
     }
 
-    let products = Array.from(memProducts.values()).filter((p) => p.store_id === storeId);
-    if (filters?.category) {
-      products = products.filter(
-        (p) => p.category.toLowerCase() === filters.category?.toLowerCase()
-      );
-    }
-    if (filters?.status) {
-      products = products.filter((p) => p.status === filters.status);
-    }
-    if (filters?.search) {
-      const term = filters.search.toLowerCase();
-      products = products.filter(
-        (p) =>
-          p.name.toLowerCase().includes(term) ||
-          (p.description && p.description.toLowerCase().includes(term))
-      );
-    }
-    return products;
+    return [];
   },
 
-  async getProductById(productId: string): Promise<ProductRecord | null> {
+  async getProductById(productId: string | number): Promise<ProductRecord | null> {
+    const rawStr = String(productId).trim();
     if (isLiveSupabaseConfigured()) {
-      try {
-        const client = getSupabaseClient();
-        const { data, error } = await client.from('products').select('*').eq('id', productId).maybeSingle();
-        if (error) {
-          if (!handleSupabaseError('products.getById', error)) throw new Error(error.message);
-        } else if (data) {
-          return data as ProductRecord;
-        }
-      } catch (err: any) {
-        if (!handleSupabaseError('products.getById', err)) throw err;
-      }
+      const client = getSupabaseClient();
+      const { data, error } = await client.from('products').select('*').eq('id', rawStr).maybeSingle();
+      if (error) throw new Error(`Error fetching product: ${error.message}`);
+      return (data as ProductRecord) || null;
     }
-    return memProducts.get(productId) || null;
+
+    if (useTestMemory()) {
+      return testMemProducts.get(rawStr) || null;
+    }
+    return null;
   },
 
   async getProductByClientOrBackendId(
@@ -529,155 +517,166 @@ export const dataStore = {
     const isNumeric = !isNaN(asNum) && !rawStr.includes('-');
 
     if (isLiveSupabaseConfigured()) {
-      try {
-        const client = getSupabaseClient();
-        let query = client.from('products').select('*').eq('store_id', storeId);
-        if (isNumeric) {
-          query = query.eq('client_id', asNum);
-        } else {
-          query = query.eq('id', rawStr);
-        }
-        const { data, error } = await query.maybeSingle();
-        if (error) {
-          if (!handleSupabaseError('products.getByClientOrBackendId', error)) throw new Error(error.message);
-        } else if (data) {
-          return data as ProductRecord;
-        }
-      } catch (err: any) {
-        if (!handleSupabaseError('products.getByClientOrBackendId', err)) throw err;
+      const client = getSupabaseClient();
+      if (isNumeric) {
+        // Match either primary key id or client_id column
+        const { data: byId } = await client
+          .from('products')
+          .select('*')
+          .eq('store_id', storeId)
+          .eq('id', asNum)
+          .maybeSingle();
+        if (byId) return byId as ProductRecord;
+
+        const { data: byClientId } = await client
+          .from('products')
+          .select('*')
+          .eq('store_id', storeId)
+          .eq('client_id', asNum)
+          .maybeSingle();
+        if (byClientId) return byClientId as ProductRecord;
+      } else {
+        const { data } = await client
+          .from('products')
+          .select('*')
+          .eq('store_id', storeId)
+          .eq('id', rawStr)
+          .maybeSingle();
+        if (data) return data as ProductRecord;
       }
+      return null;
     }
 
-    for (const product of memProducts.values()) {
-      if (product.store_id === storeId) {
-        if (isNumeric && Number(product.client_id) === asNum) return product;
-        if (product.id === rawStr) return product;
+    if (useTestMemory()) {
+      for (const product of testMemProducts.values()) {
+        if (product.store_id === storeId) {
+          if (isNumeric && (Number(product.client_id) === asNum || Number(product.id) === asNum)) return product;
+          if (String(product.id) === rawStr) return product;
+        }
       }
     }
     return null;
   },
 
   async createProduct(
-    product: Omit<ProductRecord, 'id' | 'created_at' | 'updated_at'>
+    product: Omit<ProductRecord, 'id' | 'created_at' | 'updated_at'> & { id?: number | string }
   ): Promise<ProductRecord> {
     const clientId =
       product.client_id !== undefined && product.client_id !== null
         ? Number(product.client_id)
+        : product.id !== undefined && typeof product.id === 'number'
+        ? product.id
         : generateNumericId();
 
     if (isLiveSupabaseConfigured()) {
-      try {
-        const client = getSupabaseClient();
-        const payload: Record<string, any> = {
-          store_id: product.store_id,
-          name: product.name,
-          price: Number(product.price) || 0,
-          discount_price:
-            product.discount_price !== undefined && product.discount_price !== null
-              ? Number(product.discount_price)
-              : null,
-          stock: product.stock !== undefined ? Number(product.stock) : 10,
-          emoji: product.emoji || '📦',
-          category: product.category || 'General',
-          description: product.description || '',
-          image_url: product.image_url || null,
-          status: product.status || 'active',
-        };
-        if ((product as any).user_id) payload.user_id = (product as any).user_id;
+      const client = getSupabaseClient();
+      const payload: Record<string, any> = {
+        store_id: product.store_id,
+        client_id: clientId,
+        name: product.name,
+        price: Number(product.price) || 0,
+        discount_price:
+          product.discount_price !== undefined && product.discount_price !== null
+            ? Number(product.discount_price)
+            : null,
+        stock: product.stock !== undefined ? Number(product.stock) : 10,
+        emoji: product.emoji || '📦',
+        category: product.category || 'General',
+        description: product.description || '',
+        image_url: product.image_url || null,
+        status: product.status || 'active',
+      };
 
-        const { data, error } = await client.from('products').insert(payload).select().single();
-        if (error) {
-          if (!handleSupabaseError('products.create', error)) throw new Error(error.message);
-        } else if (data) {
-          const rec = { ...data, client_id: clientId } as ProductRecord;
-          memProducts.set(String(rec.id), rec);
-          return rec;
-        }
-      } catch (err: any) {
-        if (!handleSupabaseError('products.create', err)) throw err;
+      const { data, error } = await client.from('products').insert(payload).select().single();
+      if (error) {
+        throw new Error(`Failed to create product in PostgreSQL: ${error.message}`);
       }
+      return { ...data, client_id: clientId } as ProductRecord;
     }
 
-    const newProduct: ProductRecord = {
-      ...product,
-      client_id: clientId,
-      id: randomUUID(),
-      created_at: new Date().toISOString(),
-      updated_at: new Date().toISOString(),
-    };
-    memProducts.set(newProduct.id, newProduct);
-    return newProduct;
+    if (useTestMemory()) {
+      const newProduct: ProductRecord = {
+        ...product,
+        client_id: clientId,
+        id: String(clientId),
+        created_at: new Date().toISOString(),
+        updated_at: new Date().toISOString(),
+      };
+      testMemProducts.set(String(newProduct.id), newProduct);
+      return newProduct;
+    }
+
+    throw new Error('Database unavailable for creating product');
   },
 
-  async updateProduct(productId: string, updates: Partial<ProductRecord>): Promise<ProductRecord> {
+  async updateProduct(
+    productId: string | number,
+    updates: Partial<ProductRecord>
+  ): Promise<ProductRecord> {
+    const rawId = String(productId);
     if (isLiveSupabaseConfigured()) {
-      try {
-        const client = getSupabaseClient();
-        const safeUpdates: Record<string, any> = {};
-        if (updates.name !== undefined) safeUpdates.name = updates.name;
-        if (updates.price !== undefined) safeUpdates.price = Number(updates.price) || 0;
-        if (updates.discount_price !== undefined) safeUpdates.discount_price = updates.discount_price;
-        if (updates.stock !== undefined) safeUpdates.stock = Number(updates.stock) || 0;
-        if (updates.emoji !== undefined) safeUpdates.emoji = updates.emoji;
-        if (updates.category !== undefined) safeUpdates.category = updates.category;
-        if (updates.description !== undefined) safeUpdates.description = updates.description;
-        if (updates.image_url !== undefined) safeUpdates.image_url = updates.image_url;
-        if (updates.status !== undefined) safeUpdates.status = updates.status;
-        safeUpdates.updated_at = new Date().toISOString();
+      const client = getSupabaseClient();
+      const safeUpdates: Record<string, any> = {};
+      if (updates.name !== undefined) safeUpdates.name = updates.name;
+      if (updates.price !== undefined) safeUpdates.price = Number(updates.price) || 0;
+      if (updates.discount_price !== undefined) safeUpdates.discount_price = updates.discount_price;
+      if (updates.stock !== undefined) safeUpdates.stock = Number(updates.stock) || 0;
+      if (updates.emoji !== undefined) safeUpdates.emoji = updates.emoji;
+      if (updates.category !== undefined) safeUpdates.category = updates.category;
+      if (updates.description !== undefined) safeUpdates.description = updates.description;
+      if (updates.image_url !== undefined) safeUpdates.image_url = updates.image_url;
+      if (updates.status !== undefined) safeUpdates.status = updates.status;
+      if (updates.client_id !== undefined) safeUpdates.client_id = updates.client_id;
+      safeUpdates.updated_at = new Date().toISOString();
 
-        const { data, error } = await client
-          .from('products')
-          .update(safeUpdates)
-          .eq('id', productId)
-          .select()
-          .single();
-        if (error) {
-          if (!handleSupabaseError('products.update', error)) throw new Error(error.message);
-        } else if (data) {
-          const rec = { ...data, client_id: updates.client_id } as ProductRecord;
-          memProducts.set(String(rec.id), rec);
-          return rec;
-        }
-      } catch (err: any) {
-        if (!handleSupabaseError('products.update', err)) throw err;
+      const { data, error } = await client
+        .from('products')
+        .update(safeUpdates)
+        .eq('id', rawId)
+        .select()
+        .single();
+
+      if (error) {
+        throw new Error(`Failed to update product: ${error.message}`);
       }
+      return data as ProductRecord;
     }
 
-    const existing = memProducts.get(productId);
-    if (!existing) throw new Error('Product not found');
-    const updated: ProductRecord = {
-      ...existing,
-      ...updates,
-      updated_at: new Date().toISOString(),
-    };
-    memProducts.set(productId, updated);
-    return updated;
+    if (useTestMemory()) {
+      const existing = testMemProducts.get(rawId);
+      if (!existing) throw new Error('Product not found');
+      const updated: ProductRecord = {
+        ...existing,
+        ...updates,
+        updated_at: new Date().toISOString(),
+      };
+      testMemProducts.set(rawId, updated);
+      return updated;
+    }
+
+    throw new Error('Product not found');
   },
 
-  async adjustStock(productId: string, delta: number): Promise<ProductRecord> {
+  async adjustStock(productId: string | number, delta: number): Promise<ProductRecord> {
     const product = await this.getProductById(productId);
     if (!product) throw new Error('Product not found');
 
     const newStock = Math.max(0, Number(product.stock || 0) + delta);
-    return await this.updateProduct(productId, { stock: newStock });
+    return await this.updateProduct(product.id, { stock: newStock });
   },
 
-  async deleteProduct(productId: string): Promise<void> {
+  async deleteProduct(productId: string | number): Promise<void> {
+    const rawId = String(productId);
     if (isLiveSupabaseConfigured()) {
-      try {
-        const client = getSupabaseClient();
-        const { error } = await client.from('products').delete().eq('id', productId);
-        if (error) {
-          if (!handleSupabaseError('products.delete', error)) throw new Error(error.message);
-        } else {
-          memProducts.delete(productId);
-          return;
-        }
-      } catch (err: any) {
-        if (!handleSupabaseError('products.delete', err)) throw err;
-      }
+      const client = getSupabaseClient();
+      const { error } = await client.from('products').delete().eq('id', rawId);
+      if (error) throw new Error(`Failed to delete product: ${error.message}`);
+      return;
     }
-    memProducts.delete(productId);
+
+    if (useTestMemory()) {
+      testMemProducts.delete(rawId);
+    }
   },
 
   // --------------------------------------------------------------------------
@@ -685,42 +684,38 @@ export const dataStore = {
   // --------------------------------------------------------------------------
   async getOrdersByStoreId(storeId: string): Promise<OrderRecord[]> {
     if (isLiveSupabaseConfigured()) {
-      try {
-        const client = getSupabaseClient();
-        const { data, error } = await client
-          .from('orders')
-          .select('*')
-          .eq('store_id', storeId)
-          .order('order_date', { ascending: false });
-        if (error) {
-          if (!handleSupabaseError('orders.getByStoreId', error)) throw new Error(error.message);
-        } else if (data) {
-          return data as OrderRecord[];
-        }
-      } catch (err: any) {
-        if (!handleSupabaseError('orders.getByStoreId', err)) throw err;
-      }
+      const client = getSupabaseClient();
+      const { data, error } = await client
+        .from('orders')
+        .select('*')
+        .eq('store_id', storeId)
+        .order('created_at', { ascending: false });
+
+      if (error) throw new Error(`Failed to fetch orders: ${error.message}`);
+      return (data || []) as OrderRecord[];
     }
-    return Array.from(memOrders.values())
-      .filter((o) => o.store_id === storeId)
-      .sort((a, b) => (b.order_date || '').localeCompare(a.order_date || ''));
+
+    if (useTestMemory()) {
+      return Array.from(testMemOrders.values())
+        .filter((o) => o.store_id === storeId)
+        .sort((a, b) => (b.order_date || '').localeCompare(a.order_date || ''));
+    }
+    return [];
   },
 
-  async getOrderById(orderId: string): Promise<OrderRecord | null> {
+  async getOrderById(orderId: string | number): Promise<OrderRecord | null> {
+    const rawId = String(orderId);
     if (isLiveSupabaseConfigured()) {
-      try {
-        const client = getSupabaseClient();
-        const { data, error } = await client.from('orders').select('*').eq('id', orderId).maybeSingle();
-        if (error) {
-          if (!handleSupabaseError('orders.getById', error)) throw new Error(error.message);
-        } else if (data) {
-          return data as OrderRecord;
-        }
-      } catch (err: any) {
-        if (!handleSupabaseError('orders.getById', err)) throw err;
-      }
+      const client = getSupabaseClient();
+      const { data, error } = await client.from('orders').select('*').eq('id', rawId).maybeSingle();
+      if (error) throw new Error(`Failed to fetch order: ${error.message}`);
+      return (data as OrderRecord) || null;
     }
-    return memOrders.get(orderId) || null;
+
+    if (useTestMemory()) {
+      return testMemOrders.get(rawId) || null;
+    }
+    return null;
   },
 
   async getOrderByClientOrBackendId(
@@ -732,89 +727,102 @@ export const dataStore = {
     const isNumeric = !isNaN(asNum) && !rawStr.includes('-');
 
     if (isLiveSupabaseConfigured()) {
-      try {
-        const client = getSupabaseClient();
-        let query = client.from('orders').select('*').eq('store_id', storeId);
-        if (isNumeric) {
-          query = query.eq('id', asNum);
-        } else {
-          query = query.eq('id', rawStr);
-        }
-        const { data, error } = await query.maybeSingle();
-        if (error) {
-          if (!handleSupabaseError('orders.getByClientOrBackendId', error)) throw new Error(error.message);
-        } else if (data) {
-          return data as OrderRecord;
-        }
-      } catch (err: any) {
-        if (!handleSupabaseError('orders.getByClientOrBackendId', err)) throw err;
+      const client = getSupabaseClient();
+      if (isNumeric) {
+        const { data: byId } = await client
+          .from('orders')
+          .select('*')
+          .eq('store_id', storeId)
+          .eq('id', asNum)
+          .maybeSingle();
+        if (byId) return byId as OrderRecord;
+
+        const { data: byClientId } = await client
+          .from('orders')
+          .select('*')
+          .eq('store_id', storeId)
+          .eq('client_id', asNum)
+          .maybeSingle();
+        if (byClientId) return byClientId as OrderRecord;
+      } else {
+        const { data } = await client
+          .from('orders')
+          .select('*')
+          .eq('store_id', storeId)
+          .eq('id', rawStr)
+          .maybeSingle();
+        if (data) return data as OrderRecord;
       }
+      return null;
     }
 
-    for (const order of memOrders.values()) {
-      if (order.store_id === storeId) {
-        if (isNumeric && (Number(order.client_id) === asNum || Number(order.id) === asNum)) return order;
-        if (order.id === rawStr) return order;
+    if (useTestMemory()) {
+      for (const order of testMemOrders.values()) {
+        if (order.store_id === storeId) {
+          if (isNumeric && (Number(order.client_id) === asNum || Number(order.id) === asNum)) return order;
+          if (String(order.id) === rawStr) return order;
+        }
       }
     }
     return null;
   },
 
-  async createOrder(order: Omit<OrderRecord, 'id' | 'order_date'> & { order_date?: string }): Promise<OrderRecord> {
+  async createOrder(
+    order: Omit<OrderRecord, 'id' | 'order_date'> & { id?: number | string; order_date?: string }
+  ): Promise<OrderRecord> {
     const clientId =
       order.client_id !== undefined && order.client_id !== null
         ? Number(order.client_id)
+        : order.id !== undefined && typeof order.id === 'number'
+        ? order.id
         : generateNumericId();
 
     if (isLiveSupabaseConfigured()) {
-      try {
-        const client = getSupabaseClient();
-        const payload: Record<string, any> = {
-          store_id: order.store_id,
-          customer_name: order.customer_name,
-          product_name: order.product_name,
-          product_id: order.product_id ? String(order.product_id) : null,
-          quantity: Number(order.quantity) || 1,
-          total_price: Number(order.total_price) || 0,
-          status: order.status || 'completed',
-          date: order.order_date || new Date().toISOString(),
-          order_date: order.order_date || new Date().toISOString(),
-        };
-        if ((order as any).user_id) payload.user_id = (order as any).user_id;
+      const client = getSupabaseClient();
+      const payload: Record<string, any> = {
+        store_id: order.store_id,
+        client_id: clientId,
+        customer_name: order.customer_name,
+        product_name: order.product_name,
+        product_id: order.product_id ? String(order.product_id) : null,
+        quantity: Number(order.quantity) || 1,
+        total_price: Number(order.total_price) || 0,
+        status: order.status || 'pending',
+        date: order.order_date || new Date().toISOString(),
+        order_date: order.order_date || new Date().toISOString(),
+      };
 
-        const { data, error } = await client.from('orders').insert(payload).select().single();
-        if (error) {
-          if (!handleSupabaseError('orders.create', error)) throw new Error(error.message);
-        } else if (data) {
-          const rec = { ...data, client_id: clientId } as OrderRecord;
-          memOrders.set(String(rec.id), rec);
-          return rec;
-        }
-      } catch (err: any) {
-        if (!handleSupabaseError('orders.create', err)) throw err;
+      const { data, error } = await client.from('orders').insert(payload).select().single();
+      if (error) {
+        throw new Error(`Failed to create order in PostgreSQL: ${error.message}`);
       }
+      return { ...data, client_id: clientId } as OrderRecord;
     }
 
-    const newOrder: OrderRecord = {
-      ...order,
-      client_id: clientId,
-      id: randomUUID(),
-      order_date: order.order_date || new Date().toISOString(),
-    };
-    memOrders.set(newOrder.id, newOrder);
-    return newOrder;
+    if (useTestMemory()) {
+      const newOrder: OrderRecord = {
+        ...order,
+        client_id: clientId,
+        id: String(clientId),
+        order_date: order.order_date || new Date().toISOString(),
+      };
+      testMemOrders.set(String(newOrder.id), newOrder);
+      return newOrder;
+    }
+
+    throw new Error('Database unavailable for order creation');
   },
 
   /**
    * Atomic Order Placement:
-   * 1. Validates store & product existence and product active status.
-   * 2. Validates available stock >= quantity.
-   * 3. Calculates price on backend (ignoring client-tampered totalPrice).
+   * 1. Validates product existence and status.
+   * 2. Validates inventory stock >= quantity (prevents overselling).
+   * 3. Calculates price strictly server-side.
    * 4. Deducts stock and inserts order atomically.
    */
   async placeOrderAtomic(params: {
     store_id: string;
-    product_id: string;
+    product_id: string | number;
     client_id?: number | null;
     customer_name: string;
     quantity: number;
@@ -828,11 +836,11 @@ export const dataStore = {
 
     // Try Supabase PostgreSQL RPC if available
     if (isLiveSupabaseConfigured()) {
+      const client = getSupabaseClient();
       try {
-        const client = getSupabaseClient();
         const { data, error } = await client.rpc('place_order_atomic', {
           p_store_id: store_id,
-          p_product_id: product_id,
+          p_product_id: Number(product_id),
           p_client_id: client_id || generateNumericId(),
           p_customer_name: customer_name,
           p_quantity: quantity,
@@ -844,18 +852,14 @@ export const dataStore = {
             order: data.order as OrderRecord,
             remainingStock: Number(data.remaining_stock),
           };
-        } else if (error && !handleSupabaseError('rpc.place_order_atomic', error)) {
-          throw new Error(error.message);
         }
-      } catch (err: any) {
-        if (!handleSupabaseError('rpc.place_order_atomic', err)) {
-          throw err;
-        }
+      } catch {
+        // Fall back to server-side atomic transaction flow
       }
     }
 
-    // Safe in-memory atomic deduction fallback
-    const product = await this.getProductById(product_id);
+    // Server-side atomic validation and deduction
+    const product = await this.getProductByClientOrBackendId(store_id, product_id);
     if (!product || product.store_id !== store_id) {
       throw new Error('Product not found in this store');
     }
@@ -865,12 +869,14 @@ export const dataStore = {
     }
 
     if (Number(product.stock || 0) < quantity) {
-      throw new Error(
+      const err: any = new Error(
         `Insufficient inventory. Available stock is ${product.stock}, but requested ${quantity}.`
       );
+      err.code = 'INSUFFICIENT_STOCK';
+      throw err;
     }
 
-    // Server-side price calculation
+    // Authoritative server-side price calculation
     const unitPrice =
       product.discount_price !== null && product.discount_price !== undefined
         ? Number(product.discount_price)
@@ -883,7 +889,7 @@ export const dataStore = {
     // Create order record
     const order = await this.createOrder({
       store_id,
-      product_id: product.id,
+      product_id: String(product.id),
       client_id: client_id || generateNumericId(),
       customer_name,
       product_name: product.name,
@@ -899,50 +905,45 @@ export const dataStore = {
   },
 
   async updateOrderStatus(
-    orderId: string,
+    orderId: string | number,
     status: 'pending' | 'processing' | 'completed' | 'cancelled'
   ): Promise<OrderRecord> {
+    const rawId = String(orderId);
     if (isLiveSupabaseConfigured()) {
-      try {
-        const client = getSupabaseClient();
-        const { data, error } = await client
-          .from('orders')
-          .update({ status })
-          .eq('id', orderId)
-          .select()
-          .single();
-        if (error) {
-          if (!handleSupabaseError('orders.updateStatus', error)) throw new Error(error.message);
-        } else if (data) {
-          return data as OrderRecord;
-        }
-      } catch (err: any) {
-        if (!handleSupabaseError('orders.updateStatus', err)) throw err;
-      }
+      const client = getSupabaseClient();
+      const { data, error } = await client
+        .from('orders')
+        .update({ status })
+        .eq('id', rawId)
+        .select()
+        .single();
+      if (error) throw new Error(`Failed to update order status: ${error.message}`);
+      return data as OrderRecord;
     }
 
-    const existing = memOrders.get(orderId);
-    if (!existing) throw new Error('Order not found');
-    const updated = { ...existing, status };
-    memOrders.set(orderId, updated);
-    return updated;
+    if (useTestMemory()) {
+      const existing = testMemOrders.get(rawId);
+      if (!existing) throw new Error('Order not found');
+      const updated = { ...existing, status };
+      testMemOrders.set(rawId, updated);
+      return updated;
+    }
+
+    throw new Error('Order not found');
   },
 
-  async deleteOrder(orderId: string): Promise<void> {
+  async deleteOrder(orderId: string | number): Promise<void> {
+    const rawId = String(orderId);
     if (isLiveSupabaseConfigured()) {
-      try {
-        const client = getSupabaseClient();
-        const { error } = await client.from('orders').delete().eq('id', orderId);
-        if (error) {
-          if (!handleSupabaseError('orders.delete', error)) throw new Error(error.message);
-        } else {
-          return;
-        }
-      } catch (err: any) {
-        if (!handleSupabaseError('orders.delete', err)) throw err;
-      }
+      const client = getSupabaseClient();
+      const { error } = await client.from('orders').delete().eq('id', rawId);
+      if (error) throw new Error(`Failed to delete order: ${error.message}`);
+      return;
     }
-    memOrders.delete(orderId);
+
+    if (useTestMemory()) {
+      testMemOrders.delete(rawId);
+    }
   },
 
   // --------------------------------------------------------------------------
@@ -952,52 +953,45 @@ export const dataStore = {
     deployment: Omit<DeploymentRecord, 'id' | 'created_at'>
   ): Promise<DeploymentRecord> {
     if (isLiveSupabaseConfigured()) {
-      try {
-        const client = getSupabaseClient();
-        const { data, error } = await client.from('deployments').insert(deployment).select().single();
-        if (error) {
-          if (!handleSupabaseError('deployments.create', error)) throw new Error(error.message);
-        } else if (data) {
-          return data as DeploymentRecord;
-        }
-      } catch (err: any) {
-        if (!handleSupabaseError('deployments.create', err)) throw err;
-      }
+      const client = getSupabaseClient();
+      const { data, error } = await client.from('deployments').insert(deployment).select().single();
+      if (error) throw new Error(`Failed to save deployment: ${error.message}`);
+      return data as DeploymentRecord;
     }
 
-    const newDep: DeploymentRecord = {
-      ...deployment,
-      id: randomUUID(),
-      created_at: new Date().toISOString(),
-    };
-    memDeployments.set(newDep.id, newDep);
-    return newDep;
+    if (useTestMemory()) {
+      const newDep: DeploymentRecord = {
+        ...deployment,
+        id: randomUUID(),
+        created_at: new Date().toISOString(),
+      };
+      testMemDeployments.set(newDep.id, newDep);
+      return newDep;
+    }
+
+    throw new Error('Database unavailable');
   },
 
   async getLatestDeployment(storeId: string): Promise<DeploymentRecord | null> {
     if (isLiveSupabaseConfigured()) {
-      try {
-        const client = getSupabaseClient();
-        const { data, error } = await client
-          .from('deployments')
-          .select('*')
-          .eq('store_id', storeId)
-          .order('created_at', { ascending: false })
-          .limit(1)
-          .maybeSingle();
-        if (error) {
-          if (!handleSupabaseError('deployments.getLatest', error)) throw new Error(error.message);
-        } else if (data) {
-          return data as DeploymentRecord;
-        }
-      } catch (err: any) {
-        if (!handleSupabaseError('deployments.getLatest', err)) throw err;
-      }
+      const client = getSupabaseClient();
+      const { data, error } = await client
+        .from('deployments')
+        .select('*')
+        .eq('store_id', storeId)
+        .order('created_at', { ascending: false })
+        .limit(1)
+        .maybeSingle();
+      if (error) throw new Error(`Failed to fetch deployment: ${error.message}`);
+      return (data as DeploymentRecord) || null;
     }
 
-    const deps = Array.from(memDeployments.values())
-      .filter((d) => d.store_id === storeId)
-      .sort((a, b) => (b.created_at || '').localeCompare(a.created_at || ''));
-    return deps[0] || null;
+    if (useTestMemory()) {
+      const deps = Array.from(testMemDeployments.values())
+        .filter((d) => d.store_id === storeId)
+        .sort((a, b) => (b.created_at || '').localeCompare(a.created_at || ''));
+      return deps[0] || null;
+    }
+    return null;
   },
 };

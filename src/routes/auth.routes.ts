@@ -1,10 +1,13 @@
 import { Router, Request, Response } from 'express';
 import { z } from 'zod';
+import jwt from 'jsonwebtoken';
+import { randomUUID } from 'crypto';
+import { env } from '../config/env.js';
 import { requireAuth } from '../middleware/auth.js';
 import { validateRequest } from '../middleware/validate.js';
 import { AuthenticatedRequest } from '../types/index.js';
 import { getSupabaseClient, isLiveSupabaseConfigured } from '../services/supabase.js';
-import { dataStore, emailToDeterministicUuid } from '../services/dataStore.js';
+import { dataStore } from '../services/dataStore.js';
 
 const router = Router();
 
@@ -30,8 +33,8 @@ router.post(
     const { email, password, full_name } = req.body;
 
     if (!isLiveSupabaseConfigured()) {
-      // Mock / Offline dev mode - deterministic UUID ensures same email = same user
-      const mockId = emailToDeterministicUuid(email);
+      // Test / offline simulation: Create valid JWT session
+      const mockId = randomUUID();
       const mockName = full_name || email.split('@')[0];
       const user = await dataStore.upsertUser({
         id: mockId,
@@ -39,12 +42,23 @@ router.post(
         full_name: mockName,
       });
 
+      const secret = env.SUPABASE_JWT_SECRET || 'test_jwt_secret_key';
+      const token = jwt.sign(
+        {
+          sub: mockId,
+          email,
+          user_metadata: { full_name: mockName },
+        },
+        secret,
+        { expiresIn: '7d' }
+      );
+
       res.status(201).json({
         message: 'Registration successful',
         user,
-        token: `dev-mock-${mockId}`,
+        token,
         session: {
-          access_token: `dev-mock-${mockId}`,
+          access_token: token,
           token_type: 'bearer',
           user,
         },
@@ -84,7 +98,7 @@ router.post(
         return;
       }
 
-      // Automatically sync profile to public.users table
+      // Synchronize profile into database
       const dbUser = await dataStore.upsertUser({
         id: authUser.id,
         email: authUser.email || email,
@@ -125,9 +139,9 @@ router.post(
     const { email, password } = req.body;
 
     if (!isLiveSupabaseConfigured()) {
-      // Mock / Offline dev mode - look up existing user or deterministic UUID
+      // Test / offline simulation: look up existing user or create
       const existingUser = await dataStore.getUserByEmail(email);
-      const mockId = existingUser?.id || emailToDeterministicUuid(email);
+      const mockId = existingUser?.id || randomUUID();
       const mockName = existingUser?.full_name || email.split('@')[0];
       const user = await dataStore.upsertUser({
         id: mockId,
@@ -135,12 +149,23 @@ router.post(
         full_name: mockName,
       });
 
+      const secret = env.SUPABASE_JWT_SECRET || 'test_jwt_secret_key';
+      const token = jwt.sign(
+        {
+          sub: mockId,
+          email,
+          user_metadata: { full_name: mockName },
+        },
+        secret,
+        { expiresIn: '7d' }
+      );
+
       res.status(200).json({
         message: 'Login successful',
         user,
-        token: `dev-mock-${mockId}`,
+        token,
         session: {
-          access_token: `dev-mock-${mockId}`,
+          access_token: token,
           token_type: 'bearer',
           user,
         },
