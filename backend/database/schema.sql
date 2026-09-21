@@ -329,3 +329,62 @@ CREATE POLICY "Store owners manage deployments" ON public.deployments
             WHERE stores.id = deployments.store_id AND stores.user_id = auth.uid()
         )
     );
+
+-- ------------------------------------------------------------------------------
+-- 8. SUPABASE STORAGE SETUP (BUCKET & STORAGE RLS POLICIES)
+-- ------------------------------------------------------------------------------
+
+-- Ensure the public storage bucket exists for storefront assets
+INSERT INTO storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
+VALUES (
+    'storefront-assets',
+    'storefront-assets',
+    true,
+    5242880, -- 5 MB limit
+    ARRAY['image/jpeg', 'image/png', 'image/webp', 'image/gif', 'image/svg+xml']
+)
+ON CONFLICT (id) DO UPDATE SET
+    public = true,
+    file_size_limit = 5242880,
+    allowed_mime_types = ARRAY['image/jpeg', 'image/png', 'image/webp', 'image/gif', 'image/svg+xml'];
+
+-- Also support fallback 'store-assets' bucket name
+INSERT INTO storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
+VALUES (
+    'store-assets',
+    'store-assets',
+    true,
+    5242880,
+    ARRAY['image/jpeg', 'image/png', 'image/webp', 'image/gif', 'image/svg+xml']
+)
+ON CONFLICT (id) DO UPDATE SET
+    public = true,
+    file_size_limit = 5242880,
+    allowed_mime_types = ARRAY['image/jpeg', 'image/png', 'image/webp', 'image/gif', 'image/svg+xml'];
+
+-- Storage RLS Policies: Allow public downloads and authenticated uploads
+DROP POLICY IF EXISTS "Public Access to Storefront Assets" ON storage.objects;
+CREATE POLICY "Public Access to Storefront Assets" ON storage.objects
+    FOR SELECT USING (bucket_id IN ('storefront-assets', 'store-assets'));
+
+DROP POLICY IF EXISTS "Authenticated Users Upload Storefront Assets" ON storage.objects;
+CREATE POLICY "Authenticated Users Upload Storefront Assets" ON storage.objects
+    FOR INSERT WITH CHECK (
+        bucket_id IN ('storefront-assets', 'store-assets')
+        AND (auth.role() = 'authenticated' OR auth.role() = 'service_role')
+    );
+
+DROP POLICY IF EXISTS "Authenticated Users Update Storefront Assets" ON storage.objects;
+CREATE POLICY "Authenticated Users Update Storefront Assets" ON storage.objects
+    FOR UPDATE USING (
+        bucket_id IN ('storefront-assets', 'store-assets')
+        AND (auth.role() = 'authenticated' OR auth.role() = 'service_role')
+    );
+
+DROP POLICY IF EXISTS "Authenticated Users Delete Storefront Assets" ON storage.objects;
+CREATE POLICY "Authenticated Users Delete Storefront Assets" ON storage.objects
+    FOR DELETE USING (
+        bucket_id IN ('storefront-assets', 'store-assets')
+        AND (auth.role() = 'authenticated' OR auth.role() = 'service_role')
+    );
+
