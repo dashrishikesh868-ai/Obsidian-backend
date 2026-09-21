@@ -238,4 +238,54 @@ router.post('/sync', requireAuth, (req: AuthenticatedRequest, res: Response) => 
   });
 });
 
+const updatePasswordSchema = z.object({
+  password: z.string().min(6, 'Password must be at least 6 characters long'),
+});
+
+/**
+ * POST /api/auth/update-password
+ * Updates the password for the authenticated user
+ */
+router.post(
+  '/update-password',
+  requireAuth,
+  validateRequest({ body: updatePasswordSchema }),
+  async (req: AuthenticatedRequest, res: Response): Promise<void> => {
+    const { password } = req.body;
+
+    if (!isLiveSupabaseConfigured()) {
+      res.status(200).json({
+        success: true,
+        message: 'Password updated successfully (offline / development mode)',
+      });
+      return;
+    }
+
+    try {
+      const supabase = getSupabaseClient();
+      const { error } = await supabase.auth.updateUser({
+        password,
+      });
+
+      if (error) {
+        res.status(400).json({
+          error: 'Password Update Failed',
+          message: error.message,
+        });
+        return;
+      }
+
+      res.status(200).json({
+        success: true,
+        message: 'Password updated successfully',
+      });
+    } catch (err: any) {
+      res.status(500).json({
+        error: 'Password Update Error',
+        message: err.message || 'An unexpected error occurred while updating password.',
+      });
+    }
+  }
+);
+
 export default router;
