@@ -1,0 +1,13 @@
+{
+  "name": "obsidian-backend-service",
+  "version": "1.0.0",
+  "private": true,
+  "description": "OBSIDIAN Backend Service Monorepo Root",
+  "main": "backend/dist/server.js",
+  "scripts": {
+    "postinstall": "cd backend && npm install",
+    "build": "cd backend && npm run build",
+    "start": "cd backend && npm start",
+    "test": "cd backend && npm test"
+  }
+}
