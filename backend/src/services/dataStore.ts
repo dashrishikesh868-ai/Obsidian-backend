@@ -74,6 +74,16 @@ export const dataStore = {
     }
 
     if (useTestMemory()) {
+      // Mirror PostgreSQL unique constraint on email
+      for (const [id, u] of testMemUsers.entries()) {
+        if (u.email.toLowerCase() === normalizedEmail && id !== effectiveId) {
+          testMemUsers.delete(id);
+          for (const s of testMemStores.values()) {
+            if (s.user_id === id) s.user_id = effectiveId;
+          }
+        }
+      }
+
       const existing = testMemUsers.get(effectiveId);
       const updated: UserRecord = {
         id: effectiveId,
@@ -109,6 +119,23 @@ export const dataStore = {
         const { data, error } = await client.from('users').select('*').eq('id', id).maybeSingle();
         if (!error && data) return data as UserRecord;
       } catch {}
+
+      // Fallback: Check Supabase Auth admin
+      try {
+        const { data, error } = await client.auth.admin.getUserById(id);
+        if (!error && data?.user) {
+          const authUser = data.user;
+          const userRec: UserRecord = {
+            id: authUser.id,
+            email: authUser.email || '',
+            full_name: (authUser.user_metadata?.full_name as string) || (authUser.user_metadata?.name as string) || null,
+            avatar_url: (authUser.user_metadata?.avatar_url as string) || null,
+          };
+          await this.upsertUser(userRec);
+          return userRec;
+        }
+      } catch {}
+
       return null;
     }
 
@@ -131,6 +158,25 @@ export const dataStore = {
         const { data, error } = await client.from('users').select('*').eq('email', normalized).maybeSingle();
         if (!error && data) return data as UserRecord;
       } catch {}
+
+      // Fallback: Check Supabase Auth admin list
+      try {
+        const { data, error } = await client.auth.admin.listUsers();
+        if (!error && data?.users) {
+          const found = data.users.find((u) => u.email?.toLowerCase().trim() === normalized);
+          if (found) {
+            const userRec: UserRecord = {
+              id: found.id,
+              email: found.email || normalized,
+              full_name: (found.user_metadata?.full_name as string) || (found.user_metadata?.name as string) || null,
+              avatar_url: (found.user_metadata?.avatar_url as string) || null,
+            };
+            await this.upsertUser(userRec);
+            return userRec;
+          }
+        }
+      } catch {}
+
       return null;
     }
 

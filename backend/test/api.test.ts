@@ -507,6 +507,155 @@ async function runTests() {
         throw new Error('Deployment status missing deploymentId');
       }
     });
+
+    // =========================================================================
+    // CROSS-DEVICE FALLBACK IDENTITY & SECURITY VERIFICATION SUITE (8 CASES)
+    // =========================================================================
+
+    // Case 1: Valid JWT -> user successfully identified
+    await assert('Case 1: Valid JWT -> user successfully identified', async () => {
+      const res = await fetch(`${baseUrl}/api/account/state`, {
+        headers: {
+          Authorization: `Bearer ${user1Token}`,
+          Accept: 'application/json',
+        },
+      });
+      if (res.status !== 200) throw new Error(`Expected 200, got ${res.status}`);
+      const data = (await res.json()) as any;
+      if (data.user.id !== user1Id) throw new Error(`User ID mismatch: expected ${user1Id}, got ${data.user.id}`);
+    });
+
+    // Case 2: Missing JWT + valid x-user-id -> user identified
+    await assert('Case 2: Missing JWT + valid x-user-id -> user identified', async () => {
+      const res = await fetch(`${baseUrl}/api/account/state`, {
+        headers: {
+          'x-user-id': user1Id,
+          Accept: 'application/json',
+        },
+      });
+      if (res.status !== 200) throw new Error(`Expected 200, got ${res.status}`);
+      const data = (await res.json()) as any;
+      if (data.user.id !== user1Id) throw new Error(`Expected user ID ${user1Id}, got ${data.user.id}`);
+      if (data.store.id !== defaultStoreId) throw new Error(`Store mismatch: expected ${defaultStoreId}, got ${data.store.id}`);
+    });
+
+    // Case 3: Missing JWT + valid x-user-email -> user identified
+    await assert('Case 3: Missing JWT + valid x-user-email -> user identified', async () => {
+      const res = await fetch(`${baseUrl}/api/account/state`, {
+        headers: {
+          'x-user-email': user1Email,
+          Accept: 'application/json',
+        },
+      });
+      if (res.status !== 200) throw new Error(`Expected 200, got ${res.status}`);
+      const data = (await res.json()) as any;
+      if (data.user.email.toLowerCase() !== user1Email.toLowerCase()) {
+        throw new Error(`Expected user email ${user1Email}, got ${data.user.email}`);
+      }
+      if (data.store.id !== defaultStoreId) throw new Error(`Store mismatch: expected ${defaultStoreId}, got ${data.store.id}`);
+    });
+
+    // Case 4: Invalid fallback identity -> 401/403
+    await assert('Case 4: Invalid fallback identity -> rejected with 401', async () => {
+      // 4a. Non-existent user ID
+      const resFakeId = await fetch(`${baseUrl}/api/account/state`, {
+        headers: { 'x-user-id': '99999999-9999-9999-9999-999999999999' },
+      });
+      if (resFakeId.status !== 401) throw new Error(`Expected 401 for fake x-user-id, got ${resFakeId.status}`);
+
+      // 4b. Non-existent user email
+      const resFakeEmail = await fetch(`${baseUrl}/api/account/state`, {
+        headers: { 'x-user-email': 'nonexistent-user@nowhere.com' },
+      });
+      if (resFakeEmail.status !== 401) throw new Error(`Expected 401 for fake x-user-email, got ${resFakeEmail.status}`);
+
+      // 4c. Mismatched user ID and email (spoof attempt)
+      const resMismatched = await fetch(`${baseUrl}/api/account/state`, {
+        headers: {
+          'x-user-id': user1Id,
+          'x-user-email': 'attacker@malicious.com',
+        },
+      });
+      if (resMismatched.status !== 401) throw new Error(`Expected 401 for mismatched identity, got ${resMismatched.status}`);
+    });
+
+    // Case 5: Valid user attempting another user's store -> 403
+    await assert("Case 5: Valid user attempting another user's store -> rejected with 403", async () => {
+      // User 2 authenticated with valid JWT attempting to patch User 1's store
+      const resWithJwt = await fetch(`${baseUrl}/api/stores/${storeId}`, {
+        method: 'PATCH',
+        headers: authHeadersUser2,
+        body: JSON.stringify({ name: 'Hacked by User 2' }),
+      });
+      if (resWithJwt.status !== 403) throw new Error(`Expected 403 Forbidden with JWT, got ${resWithJwt.status}`);
+
+      // User 2 authenticated with valid fallback identity attempting to patch User 1's store
+      const resWithFallback = await fetch(`${baseUrl}/api/stores/${storeId}`, {
+        method: 'PATCH',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-user-id': user2Id,
+          'x-user-email': 'intruder@other.com',
+        },
+        body: JSON.stringify({ name: 'Hacked by User 2 via Fallback' }),
+      });
+      if (resWithFallback.status !== 403) throw new Error(`Expected 403 Forbidden with fallback, got ${resWithFallback.status}`);
+    });
+
+    // Case 6: GET /api/account/state with JWT -> correct state
+    let jwtStateSnapshot: any = null;
+    await assert('Case 6: GET /api/account/state with JWT -> returns complete dashboard state', async () => {
+      const res = await fetch(`${baseUrl}/api/account/state`, {
+        headers: authHeadersUser1,
+      });
+      if (res.status !== 200) throw new Error(`Expected 200, got ${res.status}`);
+      jwtStateSnapshot = (await res.json()) as any;
+      if (!jwtStateSnapshot.user || jwtStateSnapshot.user.id !== user1Id) throw new Error('Missing or invalid user in state');
+      if (!jwtStateSnapshot.store || jwtStateSnapshot.store.id !== defaultStoreId) throw new Error('Missing or invalid store in state');
+      if (!Array.isArray(jwtStateSnapshot.products) || jwtStateSnapshot.products.length === 0) throw new Error('Missing products in state');
+      if (!Array.isArray(jwtStateSnapshot.orders) || jwtStateSnapshot.orders.length === 0) throw new Error('Missing orders in state');
+      if (!jwtStateSnapshot.analytics || typeof jwtStateSnapshot.analytics.totalSales !== 'number') throw new Error('Missing analytics in state');
+    });
+
+    // Case 7: GET /api/account/state with fallback identity -> same user's correct state
+    await assert("Case 7: GET /api/account/state with fallback identity -> returns same user's correct state", async () => {
+      const res = await fetch(`${baseUrl}/api/account/state`, {
+        headers: {
+          'x-user-id': user1Id,
+          'x-user-email': user1Email,
+          'x-user-name': 'Hrishikesh Owner',
+          Accept: 'application/json',
+        },
+      });
+      if (res.status !== 200) throw new Error(`Expected 200, got ${res.status}`);
+      const fallbackState = (await res.json()) as any;
+      if (fallbackState.user.id !== jwtStateSnapshot.user.id) throw new Error('User ID mismatch between JWT and fallback state');
+      if (fallbackState.store.id !== jwtStateSnapshot.store.id) throw new Error('Store ID mismatch between JWT and fallback state');
+      if (fallbackState.products.length !== jwtStateSnapshot.products.length) throw new Error('Products count mismatch between JWT and fallback state');
+      if (fallbackState.orders.length !== jwtStateSnapshot.orders.length) throw new Error('Orders count mismatch between JWT and fallback state');
+      if (fallbackState.analytics.totalSales !== jwtStateSnapshot.analytics.totalSales) throw new Error('Analytics mismatch between JWT and fallback state');
+    });
+
+    // Case 8: Another device using the same account -> same store/products/orders are returned
+    await assert('Case 8: Another device using the same account -> identical store/products/orders returned', async () => {
+      // Simulating a fresh secondary device (mobile/incognito) with NO bearer token
+      const device2Res = await fetch(`${baseUrl}/api/account/state`, {
+        headers: {
+          'x-user-id': user1Id,
+          'x-user-email': user1Email,
+          'User-Agent': 'ObsidianMobile/1.0',
+        },
+      });
+      if (device2Res.status !== 200) throw new Error(`Expected 200, got ${device2Res.status}`);
+      const device2Data = (await device2Res.json()) as any;
+      if (device2Data.store.id !== defaultStoreId) {
+        throw new Error(`Device 2 received different store ID (${device2Data.store.id}) vs expected (${defaultStoreId})`);
+      }
+      const hasProduct = device2Data.products.some((p: any) => p.id === productClientId || p.backendId === productId);
+      if (!hasProduct) throw new Error('Device 2 did not receive the user products');
+      const hasOrder = device2Data.orders.some((o: any) => o.id === placedOrderClientId);
+      if (!hasOrder) throw new Error('Device 2 did not receive the user orders');
+    });
   } finally {
     server!.close();
   }
