@@ -511,40 +511,88 @@ router.delete(
 
 /**
  * POST /api/stores/:id/upload
- * Uploads store/product media to Supabase Storage
+ * Uploads store/product media (logo, banner, product) to Supabase Storage
  */
 router.post(
   '/:id/upload',
   requireAuth,
   verifyStoreOwnership,
-  upload.single('file'),
+  (req, res, next) => {
+    upload.single('file')(req, res, (err: any) => {
+      if (err) {
+        if (err.code === 'LIMIT_FILE_SIZE') {
+          res.status(400).json({
+            error: 'File Too Large',
+            message: 'File size exceeds the 5MB limit.',
+          });
+          return;
+        }
+        res.status(400).json({
+          error: 'Upload Error',
+          message: err.message || 'File upload error',
+        });
+        return;
+      }
+      next();
+    });
+  },
   async (req: AuthenticatedRequest, res, next) => {
     try {
-      if (!req.file) {
+      const rawCategory = req.body.category;
+      if (!rawCategory || typeof rawCategory !== 'string') {
+        res.status(400).json({
+          error: 'Bad Request',
+          message: "Category is required. Allowed categories are: 'logo', 'banner', 'product'.",
+        });
+        return;
+      }
+
+      const category = rawCategory.trim().toLowerCase();
+      if (!['logo', 'banner', 'product'].includes(category)) {
+        res.status(400).json({
+          error: 'Bad Request',
+          message: `Invalid category '${rawCategory}'. Allowed categories are: 'logo', 'banner', 'product'.`,
+        });
+        return;
+      }
+
+      if (!req.file || !req.file.buffer || req.file.buffer.length === 0) {
         res.status(400).json({ error: 'Bad Request', message: 'No file uploaded' });
         return;
       }
 
-      const category = (req.body.category as 'logo' | 'banner' | 'product') || 'product';
+      const allowedMimes = ['image/jpeg', 'image/png', 'image/webp', 'image/gif', 'image/svg+xml'];
+      if (!allowedMimes.includes(req.file.mimetype.toLowerCase())) {
+        res.status(400).json({
+          error: 'Bad Request',
+          message: `Invalid file type '${req.file.mimetype}'. Allowed formats: JPEG, PNG, WebP, GIF, SVG.`,
+        });
+        return;
+      }
 
       const result = await storageService.uploadAsset({
         buffer: req.file.buffer,
         mimetype: req.file.mimetype,
         originalName: req.file.originalname,
         storeId: req.params.id,
-        category,
+        category: category as 'logo' | 'banner' | 'product',
       });
 
+      // Integrate with Storefront database records
       if (category === 'logo') {
         await dataStore.updateStore(req.params.id, { logo_url: result.url });
       } else if (category === 'banner') {
         await dataStore.updateStore(req.params.id, { banner_url: result.url });
+      } else if (category === 'product' && req.body.productId) {
+        await dataStore.updateProduct(req.body.productId, { image_url: result.url });
       }
 
       realtimeService.broadcast(req.params.id, 'STORE_UPDATED', { category, url: result.url });
 
       res.status(200).json({
+        success: true,
         message: 'Asset uploaded successfully',
+        category,
         url: result.url,
         path: result.path,
       });

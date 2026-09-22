@@ -28,7 +28,7 @@ export const storageBootstrap = {
         const { error: createError } = await client.storage.createBucket(bucketName, {
           public: true,
           fileSizeLimit: 5 * 1024 * 1024, // 5MB
-          allowedMimeTypes: ['image/jpeg', 'image/png', 'image/webp'],
+          allowedMimeTypes: ['image/jpeg', 'image/png', 'image/webp', 'image/gif', 'image/svg+xml'],
         });
 
         if (createError) {

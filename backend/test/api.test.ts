@@ -1473,6 +1473,363 @@ async function runTests() {
         throw new Error(`Expected errorMessage with failure details, got '${data.errorMessage}'`);
       }
     });
+
+    // Helper function to build multipart/form-data payload with boundary
+    function createMultipartRequest(
+      fields: Record<string, string>,
+      file?: { name: string; filename: string; contentType: string; content: Buffer | string }
+    ) {
+      const boundary = `----ObsidianTestBoundary${Date.now()}${Math.random().toString(36).substring(2)}`;
+      const chunks: Buffer[] = [];
+
+      for (const [key, val] of Object.entries(fields)) {
+        chunks.push(
+          Buffer.from(`--${boundary}\r\nContent-Disposition: form-data; name="${key}"\r\n\r\n${val}\r\n`)
+        );
+      }
+
+      if (file) {
+        chunks.push(
+          Buffer.from(
+            `--${boundary}\r\nContent-Disposition: form-data; name="${file.name}"; filename="${file.filename}"\r\nContent-Type: ${file.contentType}\r\n\r\n`
+          )
+        );
+        chunks.push(Buffer.isBuffer(file.content) ? file.content : Buffer.from(file.content));
+        chunks.push(Buffer.from('\r\n'));
+      }
+
+      chunks.push(Buffer.from(`--${boundary}--\r\n`));
+
+      return {
+        headers: {
+          'Content-Type': `multipart/form-data; boundary=${boundary}`,
+        },
+        body: Buffer.concat(chunks),
+      };
+    }
+
+    // Case 44: Storage: Logo upload saves to stores/:storeId/logo/ and updates store logo_url
+    await assert('Case 44: Logo upload (category=logo) saves to stores/:storeId/logo/ and updates store logo_url', async () => {
+      const { headers, body } = createMultipartRequest(
+        { category: 'logo' },
+        { name: 'file', filename: 'brand-logo.png', contentType: 'image/png', content: 'fake-png-logo-bytes' }
+      );
+
+      const res = await fetch(`${baseUrl}/api/stores/${storeId}/upload`, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${user1Token}`,
+          ...headers,
+        },
+        body,
+      });
+
+      if (res.status !== 200) {
+        const text = await res.text();
+        throw new Error(`Expected 200 OK, got ${res.status}: ${text}`);
+      }
+      const data = (await res.json()) as any;
+      if (!data.success || data.category !== 'logo') {
+        throw new Error(`Expected success=true and category='logo', got: ${JSON.stringify(data)}`);
+      }
+      if (!data.path.startsWith(`stores/${storeId}/logo/`)) {
+        throw new Error(`Expected path starting with stores/${storeId}/logo/, got: ${data.path}`);
+      }
+      if (!data.url || !data.url.startsWith('http')) {
+        throw new Error(`Expected valid URL, got: ${data.url}`);
+      }
+
+      // Verify store in DB has updated logo_url
+      const storeRes = await fetch(`${baseUrl}/api/stores/${storeId}`, { headers: authHeadersUser1 });
+      const storeData = (await storeRes.json()) as any;
+      if (storeData.store.logo_url !== data.url) {
+        throw new Error(`Expected store.logo_url to equal ${data.url}, got ${storeData.store.logo_url}`);
+      }
+    });
+
+    // Case 45: Storage: Banner upload saves to stores/:storeId/banner/ and updates store banner_url
+    await assert('Case 45: Banner upload (category=banner) saves to stores/:storeId/banner/ and updates store banner_url', async () => {
+      const { headers, body } = createMultipartRequest(
+        { category: 'banner' },
+        { name: 'file', filename: 'store-banner.jpg', contentType: 'image/jpeg', content: 'fake-jpeg-banner-bytes' }
+      );
+
+      const res = await fetch(`${baseUrl}/api/stores/${storeId}/upload`, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${user1Token}`,
+          ...headers,
+        },
+        body,
+      });
+
+      if (res.status !== 200) {
+        const text = await res.text();
+        throw new Error(`Expected 200 OK, got ${res.status}: ${text}`);
+      }
+      const data = (await res.json()) as any;
+      if (!data.success || data.category !== 'banner') {
+        throw new Error(`Expected success=true and category='banner', got: ${JSON.stringify(data)}`);
+      }
+      if (!data.path.startsWith(`stores/${storeId}/banner/`)) {
+        throw new Error(`Expected path starting with stores/${storeId}/banner/, got: ${data.path}`);
+      }
+      if (!data.url || !data.url.startsWith('http')) {
+        throw new Error(`Expected valid URL, got: ${data.url}`);
+      }
+
+      // Verify store in DB has updated banner_url
+      const storeRes = await fetch(`${baseUrl}/api/stores/${storeId}`, { headers: authHeadersUser1 });
+      const storeData = (await storeRes.json()) as any;
+      if (storeData.store.banner_url !== data.url) {
+        throw new Error(`Expected store.banner_url to equal ${data.url}, got ${storeData.store.banner_url}`);
+      }
+    });
+
+    // Case 46: Storage: Product image upload saves to stores/:storeId/products/ and updates product image_url
+    await assert('Case 46: Product image upload (category=product) saves to stores/:storeId/products/ and updates product image_url', async () => {
+      // Create a dedicated product first
+      const prodRes = await fetch(`${baseUrl}/api/stores/${storeId}/products`, {
+        method: 'POST',
+        headers: authHeadersUser1,
+        body: JSON.stringify({
+          name: 'Storage Premium Silk Scarf',
+          price: 120,
+          stock: 50,
+          category: 'Accessories',
+        }),
+      });
+      const prodData = (await prodRes.json()) as any;
+      const targetProdId = prodData.product.id;
+
+      const { headers, body } = createMultipartRequest(
+        { category: 'product', productId: targetProdId },
+        { name: 'file', filename: 'silk-scarf.webp', contentType: 'image/webp', content: 'fake-webp-image-bytes' }
+      );
+
+      const res = await fetch(`${baseUrl}/api/stores/${storeId}/upload`, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${user1Token}`,
+          ...headers,
+        },
+        body,
+      });
+
+      if (res.status !== 200) {
+        const text = await res.text();
+        throw new Error(`Expected 200 OK, got ${res.status}: ${text}`);
+      }
+      const data = (await res.json()) as any;
+      if (!data.success || data.category !== 'product') {
+        throw new Error(`Expected success=true and category='product', got: ${JSON.stringify(data)}`);
+      }
+      if (!data.path.startsWith(`stores/${storeId}/products/`)) {
+        throw new Error(`Expected path starting with stores/${storeId}/products/, got: ${data.path}`);
+      }
+      if (!data.url || !data.url.startsWith('http')) {
+        throw new Error(`Expected valid URL, got: ${data.url}`);
+      }
+
+      // Verify product in DB has updated image_url
+      const getProdRes = await fetch(`${baseUrl}/api/stores/${storeId}/products/${targetProdId}`, { headers: authHeadersUser1 });
+      const getProdData = (await getProdRes.json()) as any;
+      if (getProdData.product.image_url !== data.url) {
+        throw new Error(`Expected product.image_url to equal ${data.url}, got ${getProdData.product.image_url}`);
+      }
+    });
+
+    // Case 47: Security: Unauthorized user uploading to another user's store rejected with 403 Forbidden
+    await assert('Case 47: Security: User 2 cannot upload media into User 1 store (403 Forbidden)', async () => {
+      const { headers, body } = createMultipartRequest(
+        { category: 'logo' },
+        { name: 'file', filename: 'hacker-logo.png', contentType: 'image/png', content: 'hacker-data' }
+      );
+
+      const res = await fetch(`${baseUrl}/api/stores/${storeId}/upload`, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${user2Token}`,
+          ...headers,
+        },
+        body,
+      });
+
+      if (res.status !== 403) {
+        throw new Error(`Expected 403 Forbidden, got ${res.status}`);
+      }
+    });
+
+    // Case 48: Security: Unauthenticated request rejected with 401
+    await assert('Case 48: Security: Unauthenticated upload request rejected with 401', async () => {
+      const { headers, body } = createMultipartRequest(
+        { category: 'logo' },
+        { name: 'file', filename: 'logo.png', contentType: 'image/png', content: 'data' }
+      );
+
+      const res = await fetch(`${baseUrl}/api/stores/${storeId}/upload`, {
+        method: 'POST',
+        headers,
+        body,
+      });
+
+      if (res.status !== 401) {
+        throw new Error(`Expected 401 Unauthorized, got ${res.status}`);
+      }
+    });
+
+    // Case 49: File validation: Missing file is rejected with 400 Bad Request
+    await assert('Case 49: File validation: Upload with missing file rejected with 400 Bad Request', async () => {
+      const { headers, body } = createMultipartRequest({ category: 'logo' });
+
+      const res = await fetch(`${baseUrl}/api/stores/${storeId}/upload`, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${user1Token}`,
+          ...headers,
+        },
+        body,
+      });
+
+      if (res.status !== 400) {
+        throw new Error(`Expected 400 Bad Request, got ${res.status}`);
+      }
+      const data = (await res.json()) as any;
+      if (!data.message || !data.message.toLowerCase().includes('file')) {
+        throw new Error(`Expected error message mentioning file, got: ${JSON.stringify(data)}`);
+      }
+    });
+
+    // Case 50: File validation: Invalid category rejected with 400 Bad Request
+    await assert('Case 50: File validation: Upload with invalid category rejected with 400 Bad Request', async () => {
+      const { headers, body } = createMultipartRequest(
+        { category: 'document' },
+        { name: 'file', filename: 'doc.png', contentType: 'image/png', content: 'data' }
+      );
+
+      const res = await fetch(`${baseUrl}/api/stores/${storeId}/upload`, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${user1Token}`,
+          ...headers,
+        },
+        body,
+      });
+
+      if (res.status !== 400) {
+        throw new Error(`Expected 400 Bad Request, got ${res.status}`);
+      }
+      const data = (await res.json()) as any;
+      if (!data.message || !data.message.includes('Allowed categories')) {
+        throw new Error(`Expected error message to specify allowed categories, got: ${JSON.stringify(data)}`);
+      }
+    });
+
+    // Case 51: File validation: Invalid MIME type rejected with 400 Bad Request
+    await assert('Case 51: File validation: Upload with invalid MIME type rejected with 400 Bad Request', async () => {
+      const { headers, body } = createMultipartRequest(
+        { category: 'logo' },
+        { name: 'file', filename: 'script.exe', contentType: 'application/octet-stream', content: 'malicious-binary' }
+      );
+
+      const res = await fetch(`${baseUrl}/api/stores/${storeId}/upload`, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${user1Token}`,
+          ...headers,
+        },
+        body,
+      });
+
+      if (res.status !== 400) {
+        throw new Error(`Expected 400 Bad Request, got ${res.status}`);
+      }
+      const data = (await res.json()) as any;
+      if (!data.message || !data.message.includes('Invalid file type')) {
+        throw new Error(`Expected error message mentioning invalid file type, got: ${JSON.stringify(data)}`);
+      }
+    });
+
+    // Case 52: File validation: File exceeding 5MB rejected with 400 Bad Request
+    await assert('Case 52: File validation: File exceeding 5MB rejected with 400 Bad Request', async () => {
+      const oversizedBuffer = Buffer.alloc(5.2 * 1024 * 1024, 'a');
+      const { headers, body } = createMultipartRequest(
+        { category: 'banner' },
+        { name: 'file', filename: 'huge-banner.jpg', contentType: 'image/jpeg', content: oversizedBuffer }
+      );
+
+      const res = await fetch(`${baseUrl}/api/stores/${storeId}/upload`, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${user1Token}`,
+          ...headers,
+        },
+        body,
+      });
+
+      if (res.status !== 400) {
+        throw new Error(`Expected 400 Bad Request, got ${res.status}`);
+      }
+      const data = (await res.json()) as any;
+      if (!data.message || !data.message.includes('limit')) {
+        throw new Error(`Expected error message indicating size limit exceeded, got: ${JSON.stringify(data)}`);
+      }
+    });
+
+    // Case 53: Security: Zero secret exposure in responses or errors
+    await assert('Case 53: Zero secret exposure: Supabase service role key is never returned or leaked', async () => {
+      const { headers, body } = createMultipartRequest(
+        { category: 'logo' },
+        { name: 'file', filename: 'test.png', contentType: 'image/png', content: 'png-bytes' }
+      );
+
+      const res = await fetch(`${baseUrl}/api/stores/${storeId}/upload`, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${user1Token}`,
+          ...headers,
+        },
+        body,
+      });
+
+      const text = await res.text();
+      if (env.SUPABASE_SERVICE_ROLE_KEY && text.includes(env.SUPABASE_SERVICE_ROLE_KEY)) {
+        throw new Error('CRITICAL SECURITY VIOLATION: SUPABASE_SERVICE_ROLE_KEY leaked in response body!');
+      }
+      if (text.includes('service_role') || text.includes('SUPABASE_SERVICE_ROLE_KEY')) {
+        throw new Error('Supabase credential reference found in response body');
+      }
+    });
+
+    // Case 54: Multiple uploads produce safe unique filenames
+    await assert('Case 54: Multiple uploads for same store and category produce distinct non-colliding paths', async () => {
+      const req1 = createMultipartRequest(
+        { category: 'logo' },
+        { name: 'file', filename: 'logo1.png', contentType: 'image/png', content: 'bytes1' }
+      );
+      const req2 = createMultipartRequest(
+        { category: 'logo' },
+        { name: 'file', filename: 'logo1.png', contentType: 'image/png', content: 'bytes2' }
+      );
+
+      const res1 = await fetch(`${baseUrl}/api/stores/${storeId}/upload`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${user1Token}`, ...req1.headers },
+        body: req1.body,
+      });
+      const data1 = (await res1.json()) as any;
+
+      const res2 = await fetch(`${baseUrl}/api/stores/${storeId}/upload`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${user1Token}`, ...req2.headers },
+        body: req2.body,
+      });
+      const data2 = (await res2.json()) as any;
+
+      if (data1.path === data2.path) {
+        throw new Error(`Paths collide for sequential uploads: ${data1.path}`);
+      }
+    });
   } finally {
     server!.close();
   }
