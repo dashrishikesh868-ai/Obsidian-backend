@@ -157,7 +157,13 @@ export function createApp(): Express {
   app.use('/api/stores', storeRoutes);
   app.use('/api/templates', templateRoutes);
   app.use('/api/public', publicRoutes);
+  // Swagger API Documentation & Specification Aliases
   app.use('/api/docs', docsRoutes);
+  app.use('/docs', docsRoutes);
+  app.use('/swagger', docsRoutes);
+  app.use('/api-docs', docsRoutes);
+  app.get('/swagger.json', (_req, res) => res.redirect('/api/docs/swagger.json'));
+  app.get('/openapi.json', (_req, res) => res.redirect('/api/docs/swagger.json'));
 
   // Error handling
   app.use(notFoundHandler);

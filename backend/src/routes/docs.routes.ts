@@ -924,8 +924,8 @@ export const swaggerSpec = {
   },
 };
 
-// Return OpenAPI JSON
-router.get('/swagger.json', (_req, res) => {
+// Return OpenAPI JSON (supports /swagger.json and /openapi.json)
+router.get(['/swagger.json', '/openapi.json'], (_req, res) => {
   res.setHeader('Content-Type', 'application/json');
   res.json(swaggerSpec);
 });
