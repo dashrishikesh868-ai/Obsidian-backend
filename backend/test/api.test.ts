@@ -656,6 +656,144 @@ async function runTests() {
       const hasOrder = device2Data.orders.some((o: any) => o.id === placedOrderClientId);
       if (!hasOrder) throw new Error('Device 2 did not receive the user orders');
     });
+
+    // ── STORE CRUD TEST SUITE ──
+    let createdStoreId = '';
+
+    // Case 9: Create a new store (POST /api/stores)
+    await assert('Case 9: Create store (POST /api/stores) with store_name, phone, description, address', async () => {
+      const res = await fetch(`${baseUrl}/api/stores`, {
+        method: 'POST',
+        headers: authHeadersUser1,
+        body: JSON.stringify({
+          store_name: 'OBSIDIAN Atelier Flagship',
+          phone: '+91 98765 43210',
+          description: 'Luxury handcrafted obsidian jewelry and accessories.',
+          address: '42 Regent Street, London',
+          businessType: 'luxury',
+          currency: '£',
+        }),
+      });
+      if (res.status !== 201) {
+        const errText = await res.text();
+        throw new Error(`Expected 201 Created, got ${res.status}: ${errText}`);
+      }
+      const data = (await res.json()) as any;
+      if (!data.store?.id) throw new Error('Store ID missing in response');
+      if (data.store.store_name !== 'OBSIDIAN Atelier Flagship') {
+        throw new Error(`Expected store_name "OBSIDIAN Atelier Flagship", got "${data.store.store_name}"`);
+      }
+      if (data.store.phone !== '+91 98765 43210') {
+        throw new Error(`Expected phone "+91 98765 43210", got "${data.store.phone}"`);
+      }
+      if (data.store.description !== 'Luxury handcrafted obsidian jewelry and accessories.') {
+        throw new Error(`Description mismatch: got "${data.store.description}"`);
+      }
+      createdStoreId = data.store.id;
+    });
+
+    // Case 10: Read created store details (GET /api/stores/:id and GET /api/stores/me)
+    await assert('Case 10: Read store details (GET /api/stores/:id & GET /api/stores/me)', async () => {
+      // By ID
+      const resById = await fetch(`${baseUrl}/api/stores/${createdStoreId}`, {
+        headers: authHeadersUser1,
+      });
+      if (resById.status !== 200) throw new Error(`Expected 200, got ${resById.status}`);
+      const dataById = (await resById.json()) as any;
+      if (dataById.store.id !== createdStoreId) throw new Error('Store ID mismatch');
+      if (dataById.store.store_name !== 'OBSIDIAN Atelier Flagship') throw new Error('store_name mismatch in GET by ID');
+      if (dataById.store.phone !== '+91 98765 43210') throw new Error('phone mismatch in GET by ID');
+
+      // User's stores list
+      const resMe = await fetch(`${baseUrl}/api/stores/me`, {
+        headers: authHeadersUser1,
+      });
+      if (resMe.status !== 200) throw new Error(`Expected 200, got ${resMe.status}`);
+      const dataMe = (await resMe.json()) as any;
+      const found = dataMe.stores.some((s: any) => s.id === createdStoreId);
+      if (!found) throw new Error('Created store not found in user stores list');
+    });
+
+    // Case 11: Update store via PUT and PATCH (PUT /api/stores/:id & PATCH /api/stores/:id)
+    await assert('Case 11: Update store via PUT and PATCH', async () => {
+      // Test PATCH
+      const patchRes = await fetch(`${baseUrl}/api/stores/${createdStoreId}`, {
+        method: 'PATCH',
+        headers: authHeadersUser1,
+        body: JSON.stringify({
+          phone: '+91 99999 88888',
+          description: 'Updated bio for luxury boutique.',
+        }),
+      });
+      if (patchRes.status !== 200) throw new Error(`Expected 200 from PATCH, got ${patchRes.status}`);
+      const patchData = (await patchRes.json()) as any;
+      if (patchData.store.phone !== '+91 99999 88888') throw new Error('Phone not updated via PATCH');
+      if (patchData.store.description !== 'Updated bio for luxury boutique.') throw new Error('Description not updated via PATCH');
+
+      // Test PUT
+      const putRes = await fetch(`${baseUrl}/api/stores/${createdStoreId}`, {
+        method: 'PUT',
+        headers: authHeadersUser1,
+        body: JSON.stringify({
+          store_name: 'OBSIDIAN Global Flagship',
+          phone: '+44 20 7946 0991',
+          description: 'World-renowned bespoke obsidian craftsmanship.',
+          address: '10 Downing Mews, London',
+        }),
+      });
+      if (putRes.status !== 200) throw new Error(`Expected 200 from PUT, got ${putRes.status}`);
+      const putData = (await putRes.json()) as any;
+      if (putData.store.name !== 'OBSIDIAN Global Flagship' && putData.store.store_name !== 'OBSIDIAN Global Flagship') {
+        throw new Error('Name not updated via PUT');
+      }
+      if (putData.store.phone !== '+44 20 7946 0991') throw new Error('Phone not updated via PUT');
+    });
+
+    // Case 12: Security: User 2 cannot access or delete User 1's store -> 403 Forbidden
+    await assert("Case 12: Security: User 2 cannot read, modify, or delete User 1's store (403)", async () => {
+      // User 2 GET by ID
+      const getRes = await fetch(`${baseUrl}/api/stores/${createdStoreId}`, {
+        headers: authHeadersUser2,
+      });
+      if (getRes.status !== 403) throw new Error(`Expected 403 on User 2 GET, got ${getRes.status}`);
+
+      // User 2 PUT
+      const putRes = await fetch(`${baseUrl}/api/stores/${createdStoreId}`, {
+        method: 'PUT',
+        headers: authHeadersUser2,
+        body: JSON.stringify({ name: 'Hacked by User 2' }),
+      });
+      if (putRes.status !== 403) throw new Error(`Expected 403 on User 2 PUT, got ${putRes.status}`);
+
+      // User 2 DELETE
+      const deleteRes = await fetch(`${baseUrl}/api/stores/${createdStoreId}`, {
+        method: 'DELETE',
+        headers: authHeadersUser2,
+      });
+      if (deleteRes.status !== 403) throw new Error(`Expected 403 on User 2 DELETE, got ${deleteRes.status}`);
+    });
+
+    // Case 13: Delete store (DELETE /api/stores/:id)
+    await assert('Case 13: Delete store (DELETE /api/stores/:id) removes store cleanly', async () => {
+      const delRes = await fetch(`${baseUrl}/api/stores/${createdStoreId}`, {
+        method: 'DELETE',
+        headers: authHeadersUser1,
+      });
+      if (delRes.status !== 200) {
+        const errText = await delRes.text();
+        throw new Error(`Expected 200 from DELETE, got ${delRes.status}: ${errText}`);
+      }
+      const delData = (await delRes.json()) as any;
+      if (!delData.success) throw new Error('Expected success: true from DELETE');
+
+      // Verify it's no longer in user's stores
+      const resMeAfter = await fetch(`${baseUrl}/api/stores/me`, {
+        headers: authHeadersUser1,
+      });
+      const dataMeAfter = (await resMeAfter.json()) as any;
+      const stillPresent = dataMeAfter.stores?.some((s: any) => s.id === createdStoreId);
+      if (stillPresent) throw new Error('Deleted store still found in user stores list');
+    });
   } finally {
     server!.close();
   }

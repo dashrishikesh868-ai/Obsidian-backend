@@ -207,8 +207,11 @@ export const dataStore = {
       if (data) {
         return data.map((s, idx) => ({
           ...s,
-          name: s.name || s.shop_name || 'My Store',
+          name: s.name || s.store_name || s.shop_name || 'My Store',
+          store_name: s.store_name || s.name || s.shop_name || 'My Store',
           shop_name: s.shop_name || s.name || 'My Store',
+          phone: s.phone || s.contact_phone || null,
+          contact_phone: s.contact_phone || s.phone || null,
           address: s.address || s.location || '',
           location: s.location || s.address || '',
           selected_template_id: s.selected_template_id || s.selected_template || 'obsidian-classic',
@@ -221,6 +224,12 @@ export const dataStore = {
     if (useTestMemory()) {
       return Array.from(testMemStores.values())
         .filter((s) => s.user_id === userId)
+        .map((s) => ({
+          ...s,
+          store_name: s.store_name || s.name,
+          phone: s.phone || s.contact_phone || null,
+          contact_phone: s.contact_phone || s.phone || null,
+        }))
         .sort((a, b) => (b.is_default ? 1 : 0) - (a.is_default ? 1 : 0));
     }
     return [];
@@ -236,8 +245,11 @@ export const dataStore = {
       if (data) {
         return {
           ...data,
-          name: data.name || data.shop_name || 'My Store',
+          name: data.name || data.store_name || data.shop_name || 'My Store',
+          store_name: data.store_name || data.name || data.shop_name || 'My Store',
           shop_name: data.shop_name || data.name || 'My Store',
+          phone: data.phone || data.contact_phone || null,
+          contact_phone: data.contact_phone || data.phone || null,
           address: data.address || data.location || '',
           location: data.location || data.address || '',
           selected_template_id: data.selected_template_id || data.selected_template || 'obsidian-classic',
@@ -247,7 +259,14 @@ export const dataStore = {
     }
 
     if (useTestMemory()) {
-      return testMemStores.get(storeId) || null;
+      const store = testMemStores.get(storeId);
+      if (!store) return null;
+      return {
+        ...store,
+        store_name: store.store_name || store.name,
+        phone: store.phone || store.contact_phone || null,
+        contact_phone: store.contact_phone || store.phone || null,
+      };
     }
     return null;
   },
@@ -329,15 +348,17 @@ export const dataStore = {
   },
 
   async createStore(store: Omit<StoreRecord, 'id' | 'created_at' | 'updated_at'>): Promise<StoreRecord> {
-    const storeName = store.name || (store as any).shop_name || 'My Store';
+    const storeName = store.name || store.store_name || (store as any).shop_name || 'My Store';
     const storeAddress = store.address || (store as any).location || '';
     const storeOwner = (store as any).owner_name || 'Store Owner';
+    const storePhone = store.phone || store.contact_phone || null;
 
     if (isLiveSupabaseConfigured()) {
       const client = getSupabaseClient();
       const payload: Record<string, any> = {
         user_id: store.user_id,
         name: storeName,
+        store_name: storeName,
         shop_name: storeName,
         owner_name: storeOwner,
         slug: store.slug,
@@ -350,7 +371,8 @@ export const dataStore = {
         logo_url: store.logo_url || null,
         banner_url: store.banner_url || null,
         contact_email: store.contact_email || null,
-        contact_phone: store.contact_phone || null,
+        contact_phone: storePhone,
+        phone: storePhone,
         social_links: store.social_links || {},
         selected_template_id: store.selected_template_id || 'obsidian-classic',
         selected_template: store.selected_template_id || 'obsidian-classic',
@@ -363,13 +385,24 @@ export const dataStore = {
       if (error) {
         throw new Error(`Supabase store creation failed: ${error.message}`);
       }
-      return { ...data, is_default: true } as StoreRecord;
+      return {
+        ...data,
+        name: data.name || data.store_name || storeName,
+        store_name: data.store_name || data.name || storeName,
+        phone: data.phone || data.contact_phone || storePhone,
+        contact_phone: data.contact_phone || data.phone || storePhone,
+        is_default: store.is_default ?? true,
+      } as StoreRecord;
     }
 
     if (useTestMemory()) {
       const newStore: StoreRecord = {
         ...store,
         id: randomUUID(),
+        name: storeName,
+        store_name: storeName,
+        phone: storePhone,
+        contact_phone: storePhone,
         created_at: new Date().toISOString(),
         updated_at: new Date().toISOString(),
       };
@@ -384,9 +417,11 @@ export const dataStore = {
     if (isLiveSupabaseConfigured()) {
       const client = getSupabaseClient();
       const safeUpdates: Record<string, any> = {};
-      if (updates.name !== undefined) {
-        safeUpdates.name = updates.name;
-        safeUpdates.shop_name = updates.name;
+      if (updates.name !== undefined || updates.store_name !== undefined) {
+        const val = updates.name || updates.store_name;
+        safeUpdates.name = val;
+        safeUpdates.store_name = val;
+        safeUpdates.shop_name = val;
       }
       if (updates.business_type !== undefined) safeUpdates.business_type = updates.business_type;
       if (updates.custom_business_type !== undefined) safeUpdates.custom_business_type = updates.custom_business_type;
@@ -401,7 +436,11 @@ export const dataStore = {
       if (updates.logo_url !== undefined) safeUpdates.logo_url = updates.logo_url;
       if (updates.banner_url !== undefined) safeUpdates.banner_url = updates.banner_url;
       if (updates.contact_email !== undefined) safeUpdates.contact_email = updates.contact_email;
-      if (updates.contact_phone !== undefined) safeUpdates.contact_phone = updates.contact_phone;
+      if (updates.contact_phone !== undefined || updates.phone !== undefined) {
+        const phoneVal = updates.phone || updates.contact_phone;
+        safeUpdates.contact_phone = phoneVal;
+        safeUpdates.phone = phoneVal;
+      }
       if (updates.social_links !== undefined) safeUpdates.social_links = updates.social_links;
       if (updates.selected_template_id !== undefined) {
         safeUpdates.selected_template_id = updates.selected_template_id;
@@ -429,15 +468,29 @@ export const dataStore = {
       if (error) {
         throw new Error(`Failed to update store: ${error.message}`);
       }
-      return { ...data, is_default: true } as StoreRecord;
+      return {
+        ...data,
+        name: data.name || data.store_name || safeUpdates.name,
+        store_name: data.store_name || data.name || safeUpdates.name,
+        phone: data.phone || data.contact_phone || safeUpdates.phone,
+        contact_phone: data.contact_phone || data.phone || safeUpdates.phone,
+        is_default: data.is_default ?? true,
+      } as StoreRecord;
     }
 
     if (useTestMemory()) {
       const existing = testMemStores.get(storeId);
       if (!existing) throw new Error('Store not found');
+      const resolvedName = updates.name || updates.store_name || existing.name;
+      const resolvedPhone = updates.phone || updates.contact_phone || existing.phone;
+
       const updated: StoreRecord = {
         ...existing,
         ...updates,
+        name: resolvedName,
+        store_name: resolvedName,
+        phone: resolvedPhone,
+        contact_phone: resolvedPhone,
         updated_at: new Date().toISOString(),
       };
       testMemStores.set(storeId, updated);
@@ -445,6 +498,43 @@ export const dataStore = {
     }
 
     throw new Error('Store not found or database unavailable');
+  },
+
+  async deleteStore(storeId: string, userId?: string): Promise<boolean> {
+    if (isLiveSupabaseConfigured()) {
+      const client = getSupabaseClient();
+      let query = client.from('stores').delete().eq('id', storeId);
+      if (userId) {
+        query = query.eq('user_id', userId);
+      }
+      const { error } = await query;
+      if (error) {
+        throw new Error(`Failed to delete store: ${error.message}`);
+      }
+      return true;
+    }
+
+    if (useTestMemory()) {
+      const existing = testMemStores.get(storeId);
+      if (!existing) return false;
+      if (userId && existing.user_id !== userId) {
+        throw new Error('Forbidden: You do not have permission to delete this store.');
+      }
+      // Cascade delete associated products, orders, deployments
+      for (const [pId, p] of testMemProducts.entries()) {
+        if (p.store_id === storeId) testMemProducts.delete(pId);
+      }
+      for (const [oId, o] of testMemOrders.entries()) {
+        if (o.store_id === storeId) testMemOrders.delete(oId);
+      }
+      for (const [dId, d] of testMemDeployments.entries()) {
+        if (d.store_id === storeId) testMemDeployments.delete(dId);
+      }
+      testMemStores.delete(storeId);
+      return true;
+    }
+
+    return false;
   },
 
   async clearStoreProducts(storeId: string): Promise<number> {

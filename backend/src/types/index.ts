@@ -21,6 +21,7 @@ export interface StoreRecord {
   id: string;
   user_id: string;
   name: string;
+  store_name?: string | null;
   slug: string;
   business_type: string;
   custom_business_type?: string | null;
@@ -31,6 +32,7 @@ export interface StoreRecord {
   banner_url?: string | null;
   contact_email?: string | null;
   contact_phone?: string | null;
+  phone?: string | null;
   address?: string | null;
   address_method: string;
   latitude?: number | null;
@@ -160,6 +162,7 @@ export interface FrontendOrderDTO {
 export interface FrontendStoreDTO {
   id: string;
   name: string;
+  store_name?: string | null;
   shopName?: string;
   slug: string;
   businessType: string;
@@ -181,6 +184,7 @@ export interface FrontendStoreDTO {
   bannerUrl?: string | null;
   contactEmail?: string | null;
   contactPhone?: string | null;
+  phone?: string | null;
   socialLinks?: SocialLinks;
   selectedTemplateId?: string;
   liveUrl?: string | null;
@@ -301,13 +305,15 @@ export function toFrontendOrder(
 }
 
 export function toFrontendStore(store: StoreRecord): FrontendStoreDTO {
-  const resolvedName = store.name || (store as any).shop_name || 'My Store';
+  const resolvedName = store.name || store.store_name || (store as any).shop_name || 'My Store';
   const resolvedAddress = store.address || (store as any).location || null;
   const resolvedOwner = (store as any).owner_name || null;
+  const resolvedPhone = store.phone || store.contact_phone || null;
 
   return {
     id: store.id,
     name: resolvedName,
+    store_name: resolvedName,
     shopName: resolvedName,
     slug: store.slug || `store-${store.id.substring(0, 8)}`,
     businessType: store.business_type || 'retail',
@@ -328,7 +334,8 @@ export function toFrontendStore(store: StoreRecord): FrontendStoreDTO {
     logoUrl: store.logo_url || null,
     bannerUrl: store.banner_url || null,
     contactEmail: store.contact_email || null,
-    contactPhone: store.contact_phone || null,
+    contactPhone: resolvedPhone,
+    phone: resolvedPhone,
     socialLinks: store.social_links || {},
     selectedTemplateId: store.selected_template_id || 'obsidian-classic',
     liveUrl: store.live_url || null,

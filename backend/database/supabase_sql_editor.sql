@@ -102,6 +102,8 @@ CREATE TABLE IF NOT EXISTS public.stores (
     description TEXT,
     contact_email TEXT,
     contact_phone TEXT,
+    store_name TEXT,
+    phone TEXT,
     social_links JSONB DEFAULT '{"instagram":"","facebook":"","twitter":"","whatsapp":""}'::jsonb,
     latitude DOUBLE PRECISION,
     longitude DOUBLE PRECISION,
@@ -116,6 +118,10 @@ CREATE TABLE IF NOT EXISTS public.stores (
     created_at TIMESTAMPTZ DEFAULT NOW(),
     updated_at TIMESTAMPTZ DEFAULT NOW()
 );
+
+-- Idempotent column migrations for existing stores tables
+ALTER TABLE public.stores ADD COLUMN IF NOT EXISTS store_name TEXT;
+ALTER TABLE public.stores ADD COLUMN IF NOT EXISTS phone TEXT;
 
 -- Index for fast user and slug lookup
 CREATE INDEX IF NOT EXISTS idx_stores_user_id ON public.stores(user_id);
@@ -161,22 +167,29 @@ CREATE TRIGGER tr_products_updated_at
 CREATE TABLE IF NOT EXISTS public.orders (
     id BIGSERIAL PRIMARY KEY,
     store_id UUID NOT NULL REFERENCES public.stores(id) ON DELETE CASCADE,
+    product_id BIGINT REFERENCES public.products(id) ON DELETE SET NULL,
     client_id BIGINT,
     customer_name TEXT NOT NULL,
     product_name TEXT NOT NULL,
-    product_id BIGINT REFERENCES public.products(id) ON DELETE SET NULL,
     quantity INTEGER NOT NULL DEFAULT 1,
     total_price NUMERIC(10, 2) NOT NULL DEFAULT 0.00,
     status TEXT NOT NULL DEFAULT 'pending', -- 'pending' | 'processing' | 'completed' | 'cancelled'
     date TIMESTAMPTZ DEFAULT NOW(),
     order_date TIMESTAMPTZ DEFAULT NOW(),
-    created_at TIMESTAMPTZ DEFAULT NOW()
+    created_at TIMESTAMPTZ DEFAULT NOW(),
+    updated_at TIMESTAMPTZ DEFAULT NOW()
 );
 
 CREATE INDEX IF NOT EXISTS idx_orders_store_id ON public.orders(store_id);
 
+DROP TRIGGER IF EXISTS tr_orders_updated_at ON public.orders;
+CREATE TRIGGER tr_orders_updated_at
+    BEFORE UPDATE ON public.orders
+    FOR EACH ROW
+    EXECUTE PROCEDURE update_updated_at_column();
+
 -- ------------------------------------------------------------------------------
--- 5. DEPLOYMENTS TABLE
+-- 5. DEPLOYMENTS TABLE (Linked to store)
 -- ------------------------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS public.deployments (
     id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
@@ -184,20 +197,21 @@ CREATE TABLE IF NOT EXISTS public.deployments (
     vercel_deployment_id TEXT NOT NULL,
     deployment_url TEXT NOT NULL,
     status TEXT NOT NULL DEFAULT 'BUILDING', -- 'BUILDING' | 'READY' | 'ERROR'
-    created_at TIMESTAMPTZ DEFAULT NOW()
+    created_at TIMESTAMPTZ DEFAULT NOW(),
+    updated_at TIMESTAMPTZ DEFAULT NOW()
 );
 
 CREATE INDEX IF NOT EXISTS idx_deployments_store_id ON public.deployments(store_id);
 
 -- ------------------------------------------------------------------------------
--- 6. ATOMIC ORDER PLACEMENT STORED PROCEDURE
+-- 6. ATOMIC TRANSACTIONAL STOCK REDUCTION & ORDER PLACEMENT (Zero Oversell)
 -- ------------------------------------------------------------------------------
-CREATE OR REPLACE FUNCTION place_order_atomic(
+CREATE OR REPLACE FUNCTION public.process_store_order(
     p_store_id UUID,
     p_product_id BIGINT,
-    p_client_id BIGINT,
-    p_customer_name TEXT,
     p_quantity INT,
+    p_customer_name TEXT,
+    p_client_id BIGINT DEFAULT NULL,
     p_status TEXT DEFAULT 'pending'
 )
 RETURNS JSONB
@@ -285,14 +299,31 @@ DROP POLICY IF EXISTS "Users can manage own profile" ON public.profiles;
 CREATE POLICY "Users can manage own profile" ON public.profiles
     FOR ALL USING (auth.uid() = id);
 
--- Stores: users can manage own store; anyone can read public stores by slug
-DROP POLICY IF EXISTS "Users manage own stores" ON public.stores;
-CREATE POLICY "Users manage own stores" ON public.stores
-    FOR ALL USING (auth.uid() = user_id);
+-- Stores: Complete CRUD RLS Policies
+-- Users can create their own stores
+DROP POLICY IF EXISTS "Users can create own stores" ON public.stores;
+CREATE POLICY "Users can create own stores" ON public.stores
+    FOR INSERT WITH CHECK (auth.uid() = user_id);
 
+-- Users can read their own stores
+DROP POLICY IF EXISTS "Users can read own stores" ON public.stores;
+CREATE POLICY "Users can read own stores" ON public.stores
+    FOR SELECT USING (auth.uid() = user_id);
+
+-- Public can read published stores for public storefront display
 DROP POLICY IF EXISTS "Public read stores" ON public.stores;
 CREATE POLICY "Public read stores" ON public.stores
-    FOR SELECT USING (true);
+    FOR SELECT USING (slug IS NOT NULL);
+
+-- Users can update their own stores
+DROP POLICY IF EXISTS "Users can update own stores" ON public.stores;
+CREATE POLICY "Users can update own stores" ON public.stores
+    FOR UPDATE USING (auth.uid() = user_id) WITH CHECK (auth.uid() = user_id);
+
+-- Users can delete their own stores
+DROP POLICY IF EXISTS "Users can delete own stores" ON public.stores;
+CREATE POLICY "Users can delete own stores" ON public.stores
+    FOR DELETE USING (auth.uid() = user_id);
 
 -- Products: store owner manages products; public can read products of any store
 DROP POLICY IF EXISTS "Store owners manage products" ON public.products;

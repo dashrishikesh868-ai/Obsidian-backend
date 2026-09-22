@@ -3,6 +3,7 @@ import { EventEmitter } from 'events';
 
 export type RealtimeEventType =
   | 'STORE_UPDATED'
+  | 'STORE_DELETED'
   | 'PRODUCT_CREATED'
   | 'PRODUCT_UPDATED'
   | 'PRODUCT_DELETED'

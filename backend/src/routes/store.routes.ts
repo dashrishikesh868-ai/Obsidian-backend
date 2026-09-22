@@ -19,13 +19,14 @@ const upload = multer({
 });
 
 const createStoreSchema = z.object({
-  name: z.string().min(2, 'Store name must have at least 2 characters').max(100),
-  business_type: z.string().min(2, 'Business type is required'),
+  name: z.string().min(2, 'Store name must have at least 2 characters').max(100).optional(),
+  store_name: z.string().min(2, 'Store name must have at least 2 characters').max(100).optional(),
+  business_type: z.string().optional().default('clothing'),
   custom_business_type: z.string().optional().nullable(),
   custom_options: z.array(z.any()).optional().default([]),
-  description: z.string().optional(),
+  description: z.string().optional().nullable(),
   currency: z.string().default('₹'),
-  address: z.string().optional(),
+  address: z.string().optional().nullable(),
   address_method: z.string().default('manual'),
   latitude: z.number().optional().nullable(),
   longitude: z.number().optional().nullable(),
@@ -33,8 +34,9 @@ const createStoreSchema = z.object({
   formatted_address: z.string().optional().nullable(),
   maps_url: z.string().optional().nullable(),
   location_source: z.string().optional(),
-  contact_email: z.string().email().optional().or(z.literal('')),
-  contact_phone: z.string().optional().or(z.literal('')),
+  contact_email: z.string().email().optional().or(z.literal('')).nullable(),
+  contact_phone: z.string().optional().or(z.literal('')).nullable(),
+  phone: z.string().optional().or(z.literal('')).nullable(),
   social_links: z
     .object({
       instagram: z.string().optional(),
@@ -45,10 +47,14 @@ const createStoreSchema = z.object({
     .optional(),
   selected_template_id: z.string().default('obsidian-classic'),
   is_default: z.boolean().optional(),
+}).refine((data) => data.name || data.store_name, {
+  message: 'Store name or store_name is required',
+  path: ['name'],
 });
 
 const updateStoreSchema = z.object({
   name: z.string().min(2).max(100).optional(),
+  store_name: z.string().min(2).max(100).optional(),
   business_type: z.string().optional(),
   custom_business_type: z.string().optional().nullable(),
   custom_options: z.array(z.any()).optional(),
@@ -58,6 +64,7 @@ const updateStoreSchema = z.object({
   banner_url: z.string().url().optional().nullable().or(z.literal('')),
   contact_email: z.string().email().optional().nullable().or(z.literal('')),
   contact_phone: z.string().optional().nullable().or(z.literal('')),
+  phone: z.string().optional().nullable().or(z.literal('')),
   address: z.string().optional().nullable(),
   address_method: z.string().optional(),
   latitude: z.number().optional().nullable(),
@@ -146,6 +153,7 @@ router.post(
     try {
       const {
         name,
+        store_name,
         business_type,
         custom_business_type,
         custom_options,
@@ -161,12 +169,15 @@ router.post(
         location_source,
         contact_email,
         contact_phone,
+        phone,
         social_links,
         selected_template_id,
         is_default,
       } = req.body;
 
-      const slug = await generateUniqueSlug(name);
+      const effectiveName = name || store_name || 'My Store';
+      const effectivePhone = phone || contact_phone || null;
+      const slug = await generateUniqueSlug(effectiveName);
 
       let computedMapsUrl = maps_url;
       if (!computedMapsUrl && latitude !== undefined && longitude !== undefined && latitude !== null && longitude !== null) {
@@ -175,9 +186,10 @@ router.post(
 
       const newStore = await dataStore.createStore({
         user_id: req.currentUser!.id,
-        name,
+        name: effectiveName,
+        store_name: effectiveName,
         slug,
-        business_type,
+        business_type: business_type || 'clothing',
         custom_business_type: custom_business_type || null,
         custom_options: custom_options || [],
         description: description || null,
@@ -191,7 +203,8 @@ router.post(
         maps_url: computedMapsUrl ?? null,
         location_source: location_source || 'manual',
         contact_email: contact_email || req.currentUser!.email,
-        contact_phone: contact_phone || null,
+        contact_phone: effectivePhone,
+        phone: effectivePhone,
         social_links: social_links || { instagram: '', facebook: '', twitter: '', whatsapp: '' },
         selected_template_id: selected_template_id || 'obsidian-classic',
         is_default: is_default ?? false,
@@ -244,6 +257,62 @@ router.patch(
         message: 'Store updated successfully',
         store: updated,
         formattedStore: toFrontendStore(updated),
+      });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
+/**
+ * PUT /api/stores/:id
+ * Replaces / updates full store details
+ */
+router.put(
+  '/:id',
+  requireAuth,
+  verifyStoreOwnership,
+  validateRequest({ body: updateStoreSchema }),
+  async (req: AuthenticatedRequest, res, next) => {
+    try {
+      const updated = await dataStore.updateStore(req.params.id, req.body);
+      realtimeService.broadcast(updated.id, 'STORE_UPDATED', { store: updated });
+
+      res.status(200).json({
+        message: 'Store updated successfully',
+        store: updated,
+        formattedStore: toFrontendStore(updated),
+      });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
+/**
+ * DELETE /api/stores/:id
+ * Deletes store and safely cascades related data
+ */
+router.delete(
+  '/:id',
+  requireAuth,
+  verifyStoreOwnership,
+  async (req: AuthenticatedRequest, res, next) => {
+    try {
+      const storeId = req.params.id;
+      const success = await dataStore.deleteStore(storeId, req.currentUser!.id);
+
+      if (!success) {
+        res.status(404).json({ error: 'Not Found', message: 'Store not found' });
+        return;
+      }
+
+      realtimeService.broadcast(storeId, 'STORE_DELETED', { storeId });
+
+      res.status(200).json({
+        success: true,
+        message: 'Store deleted successfully',
+        deletedStoreId: storeId,
       });
     } catch (err) {
       next(err);
