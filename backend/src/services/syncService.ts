@@ -9,6 +9,7 @@ import {
 import { dataStore } from './dataStore.js';
 import { analyticsService } from './analyticsService.js';
 import { realtimeService } from './realtimeService.js';
+import { locationService } from './locationService.js';
 
 export const syncService = {
   /**
@@ -116,6 +117,27 @@ export const syncService = {
       }
       if (storeInput.mapsUrl !== undefined) {
         storeUpdates.maps_url = storeInput.mapsUrl;
+      }
+
+      // Auto-geocode address if updated and coordinates not explicitly passed
+      if (storeUpdates.address && storeUpdates.latitude === undefined) {
+        const addr = String(storeUpdates.address).trim();
+        if (
+          addr &&
+          (addr !== (defaultStore.address || '').trim() ||
+            defaultStore.latitude === null ||
+            defaultStore.latitude === undefined)
+        ) {
+          try {
+            const geo = await locationService.geocode(addr);
+            storeUpdates.latitude = geo.latitude;
+            storeUpdates.longitude = geo.longitude;
+            storeUpdates.place_id = geo.placeId;
+            storeUpdates.formatted_address = geo.formattedAddress;
+            storeUpdates.maps_url = geo.mapsUrl;
+            storeUpdates.location_source = 'google_maps';
+          } catch {}
+        }
       }
 
       if (Object.keys(storeUpdates).length > 0) {

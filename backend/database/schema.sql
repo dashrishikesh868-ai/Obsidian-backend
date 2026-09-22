@@ -120,6 +120,12 @@ CREATE TABLE IF NOT EXISTS public.stores (
 -- Idempotent column migrations for existing stores tables
 ALTER TABLE public.stores ADD COLUMN IF NOT EXISTS store_name TEXT;
 ALTER TABLE public.stores ADD COLUMN IF NOT EXISTS phone TEXT;
+ALTER TABLE public.stores ADD COLUMN IF NOT EXISTS latitude DOUBLE PRECISION;
+ALTER TABLE public.stores ADD COLUMN IF NOT EXISTS longitude DOUBLE PRECISION;
+ALTER TABLE public.stores ADD COLUMN IF NOT EXISTS place_id TEXT;
+ALTER TABLE public.stores ADD COLUMN IF NOT EXISTS formatted_address TEXT;
+ALTER TABLE public.stores ADD COLUMN IF NOT EXISTS maps_url TEXT;
+ALTER TABLE public.stores ADD COLUMN IF NOT EXISTS location_source TEXT DEFAULT 'manual';
 
 -- Index for fast user and slug lookup
 CREATE INDEX IF NOT EXISTS idx_stores_user_id ON public.stores(user_id);

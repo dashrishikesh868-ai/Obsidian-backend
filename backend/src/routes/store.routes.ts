@@ -9,7 +9,7 @@ import { AuthenticatedRequest, toFrontendStore } from '../types/index.js';
 import { dataStore } from '../services/dataStore.js';
 import { storageService } from '../services/storageService.js';
 import { templateService } from '../services/templateService.js';
-import { locationService } from '../services/locationService.js';
+import { locationService, InvalidAddressError } from '../services/locationService.js';
 import { realtimeService } from '../services/realtimeService.js';
 
 const router = Router();
@@ -118,6 +118,59 @@ async function generateUniqueSlug(name: string): Promise<string> {
 }
 
 /**
+ * Helper to automatically geocode address changes during store update/replace.
+ * Gracefully handles invalid addresses (400) and temporary failures (preserves coordinates).
+ */
+async function resolveUpdatedLocation(
+  existingStore: any,
+  body: any
+): Promise<{ errorResponse?: { status: number; body: any } }> {
+  if (body.address !== undefined) {
+    const rawNewAddress = body.address;
+    if (typeof rawNewAddress === 'string' && rawNewAddress.trim() !== '') {
+      const newAddress = rawNewAddress.trim();
+      const existingAddress = (existingStore?.address || '').trim();
+      const addressChanged = newAddress !== existingAddress;
+      const missingCoords = existingStore?.latitude === null || existingStore?.latitude === undefined;
+
+      if (addressChanged || missingCoords) {
+        try {
+          const geo = await locationService.geocode(newAddress);
+          body.latitude = geo.latitude;
+          body.longitude = geo.longitude;
+          body.place_id = geo.placeId;
+          body.formatted_address = geo.formattedAddress;
+          body.maps_url = geo.mapsUrl;
+          body.location_source = 'google_maps';
+        } catch (geoErr: any) {
+          if (geoErr instanceof InvalidAddressError || geoErr?.isInvalidAddress) {
+            return {
+              errorResponse: {
+                status: 400,
+                body: {
+                  error: 'Invalid Address',
+                  message:
+                    geoErr.message ||
+                    'The address could not be recognized by Google Maps. Please provide a valid address.',
+                },
+              },
+            };
+          }
+          // Requirement 8: If geocoding fails temporarily, do not delete the previously stored valid coordinates.
+          console.warn('[Geocoding] Temporary failure updating address, preserving existing coordinates:', geoErr.message);
+          delete body.latitude;
+          delete body.longitude;
+          delete body.place_id;
+          delete body.formatted_address;
+          delete body.maps_url;
+        }
+      }
+    }
+  }
+  return {};
+}
+
+/**
  * GET /api/stores/me
  * Retrieves current user's store(s) or default store
  */
@@ -143,7 +196,7 @@ router.get('/me', requireAuth, async (req: AuthenticatedRequest, res, next) => {
 
 /**
  * POST /api/stores
- * Creates a new store profile
+ * Creates a new store profile with automatic address geocoding
  */
 router.post(
   '/',
@@ -179,9 +232,39 @@ router.post(
       const effectivePhone = phone || contact_phone || null;
       const slug = await generateUniqueSlug(effectiveName);
 
-      let computedMapsUrl = maps_url;
-      if (!computedMapsUrl && latitude !== undefined && longitude !== undefined && latitude !== null && longitude !== null) {
-        computedMapsUrl = locationService.generateMapsUrl(latitude, longitude);
+      let resolvedLat = latitude ?? null;
+      let resolvedLng = longitude ?? null;
+      let resolvedPlaceId = place_id ?? null;
+      let resolvedFormattedAddress = formatted_address ?? null;
+      let resolvedMapsUrl = maps_url ?? null;
+      let resolvedLocationSource = location_source || 'manual';
+
+      // Automatic geocoding if address is provided
+      if (address && typeof address === 'string' && address.trim()) {
+        try {
+          const geo = await locationService.geocode(address.trim());
+          resolvedLat = geo.latitude;
+          resolvedLng = geo.longitude;
+          resolvedPlaceId = geo.placeId;
+          resolvedFormattedAddress = geo.formattedAddress;
+          resolvedMapsUrl = geo.mapsUrl;
+          resolvedLocationSource = 'google_maps';
+        } catch (geoErr: any) {
+          if (geoErr instanceof InvalidAddressError || geoErr?.isInvalidAddress) {
+            res.status(400).json({
+              error: 'Invalid Address',
+              message:
+                geoErr.message ||
+                'The address could not be recognized by Google Maps. Please provide a valid address.',
+            });
+            return;
+          }
+          console.warn('[Geocoding] Temporary issue during store creation address geocoding:', geoErr.message);
+        }
+      }
+
+      if (!resolvedMapsUrl && resolvedLat !== null && resolvedLng !== null) {
+        resolvedMapsUrl = locationService.generateMapsUrl(resolvedLat, resolvedLng);
       }
 
       const newStore = await dataStore.createStore({
@@ -196,12 +279,12 @@ router.post(
         currency: currency || '₹',
         address: address || null,
         address_method: address_method || 'manual',
-        latitude: latitude ?? null,
-        longitude: longitude ?? null,
-        place_id: place_id ?? null,
-        formatted_address: formatted_address ?? null,
-        maps_url: computedMapsUrl ?? null,
-        location_source: location_source || 'manual',
+        latitude: resolvedLat,
+        longitude: resolvedLng,
+        place_id: resolvedPlaceId,
+        formatted_address: resolvedFormattedAddress,
+        maps_url: resolvedMapsUrl,
+        location_source: resolvedLocationSource,
         contact_email: contact_email || req.currentUser!.email,
         contact_phone: effectivePhone,
         phone: effectivePhone,
@@ -241,7 +324,7 @@ router.get(
 
 /**
  * PATCH /api/stores/:id
- * Updates store details & branding (Slug remains stable unless explicitly instructed)
+ * Updates store details & branding with automatic geocoding
  */
 router.patch(
   '/:id',
@@ -250,6 +333,12 @@ router.patch(
   validateRequest({ body: updateStoreSchema }),
   async (req: AuthenticatedRequest, res, next) => {
     try {
+      const locRes = await resolveUpdatedLocation(req.validatedStore, req.body);
+      if (locRes.errorResponse) {
+        res.status(locRes.errorResponse.status).json(locRes.errorResponse.body);
+        return;
+      }
+
       const updated = await dataStore.updateStore(req.params.id, req.body);
       realtimeService.broadcast(updated.id, 'STORE_UPDATED', { store: updated });
 
@@ -266,7 +355,7 @@ router.patch(
 
 /**
  * PUT /api/stores/:id
- * Replaces / updates full store details
+ * Replaces / updates full store details with automatic geocoding
  */
 router.put(
   '/:id',
@@ -275,6 +364,12 @@ router.put(
   validateRequest({ body: updateStoreSchema }),
   async (req: AuthenticatedRequest, res, next) => {
     try {
+      const locRes = await resolveUpdatedLocation(req.validatedStore, req.body);
+      if (locRes.errorResponse) {
+        res.status(locRes.errorResponse.status).json(locRes.errorResponse.body);
+        return;
+      }
+
       const updated = await dataStore.updateStore(req.params.id, req.body);
       realtimeService.broadcast(updated.id, 'STORE_UPDATED', { store: updated });
 

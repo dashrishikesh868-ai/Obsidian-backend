@@ -2,7 +2,7 @@ import { Router } from 'express';
 import { z } from 'zod';
 import { requireAuth } from '../middleware/auth.js';
 import { validateRequest } from '../middleware/validate.js';
-import { locationService } from '../services/locationService.js';
+import { locationService, InvalidAddressError, TemporaryGeocodingError } from '../services/locationService.js';
 
 const router = Router();
 
@@ -16,7 +16,7 @@ const placeDetailsSchema = z.object({
 
 /**
  * POST /api/maps/geocode
- * Resolves address string to coordinates and place details
+ * Resolves address string to coordinates and place details without exposing the Google Maps API key
  */
 router.post(
   '/geocode',
@@ -30,7 +30,21 @@ router.post(
         success: true,
         data: result,
       });
-    } catch (err) {
+    } catch (err: any) {
+      if (err instanceof InvalidAddressError || err?.isInvalidAddress) {
+        res.status(400).json({
+          error: 'Invalid Address',
+          message: err.message || 'The address could not be recognized by Google Maps. Please provide a valid address.',
+        });
+        return;
+      }
+      if (err instanceof TemporaryGeocodingError || err?.isTemporary) {
+        res.status(503).json({
+          error: 'Service Unavailable',
+          message: err.message || 'Geocoding service is temporarily unavailable.',
+        });
+        return;
+      }
       next(err);
     }
   }
@@ -52,7 +66,21 @@ router.post(
         success: true,
         data: result,
       });
-    } catch (err) {
+    } catch (err: any) {
+      if (err instanceof InvalidAddressError || err?.isInvalidAddress) {
+        res.status(400).json({
+          error: 'Invalid Place',
+          message: err.message || 'The specified place ID could not be found.',
+        });
+        return;
+      }
+      if (err instanceof TemporaryGeocodingError || err?.isTemporary) {
+        res.status(503).json({
+          error: 'Service Unavailable',
+          message: err.message || 'Place service is temporarily unavailable.',
+        });
+        return;
+      }
       next(err);
     }
   }

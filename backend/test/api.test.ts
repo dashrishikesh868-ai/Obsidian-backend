@@ -1006,6 +1006,180 @@ async function runTests() {
         throw new Error(`Expected error 'INSUFFICIENT_STOCK', got '${errData.error}'`);
       }
     });
+
+    // Case 25: Store creation with address automatically converts address to coordinates and formatted_address
+    let geoStoreId = '';
+    let initialLat = 0;
+    let initialLng = 0;
+
+    await assert('Case 25: Store creation with address automatically converts address to coordinates', async () => {
+      const createRes = await fetch(`${baseUrl}/api/stores`, {
+        method: 'POST',
+        headers: authHeadersUser1,
+        body: JSON.stringify({
+          name: 'Obsidian Geocoded Flagship',
+          address: '742 Evergreen Terrace, Springfield',
+        }),
+      });
+
+      if (createRes.status !== 201) {
+        const txt = await createRes.text();
+        throw new Error(`Expected 201 Created, got ${createRes.status}: ${txt}`);
+      }
+
+      const data = (await createRes.json()) as any;
+      geoStoreId = data.store.id;
+      initialLat = data.store.latitude;
+      initialLng = data.store.longitude;
+
+      if (!initialLat || !initialLng) {
+        throw new Error(`Expected valid latitude and longitude, got lat=${initialLat}, lng=${initialLng}`);
+      }
+      if (!data.store.formatted_address) {
+        throw new Error('Expected formatted_address to be populated');
+      }
+      if (data.store.location_source !== 'google_maps') {
+        throw new Error(`Expected location_source 'google_maps', got ${data.store.location_source}`);
+      }
+      if (!data.store.maps_url || !data.store.maps_url.includes('google.com/maps')) {
+        throw new Error(`Expected valid maps_url, got ${data.store.maps_url}`);
+      }
+    });
+
+    // Case 26: Store update with changed address automatically updates coordinates and formatted_address
+    await assert('Case 26: Store update with changed address automatically updates coordinates', async () => {
+      const updateRes = await fetch(`${baseUrl}/api/stores/${geoStoreId}`, {
+        method: 'PATCH',
+        headers: authHeadersUser1,
+        body: JSON.stringify({
+          address: '350 5th Ave, New York, NY 10118',
+        }),
+      });
+
+      if (updateRes.status !== 200) {
+        const txt = await updateRes.text();
+        throw new Error(`Expected 200 OK, got ${updateRes.status}: ${txt}`);
+      }
+
+      const data = (await updateRes.json()) as any;
+      const updatedLat = data.store.latitude;
+      const updatedLng = data.store.longitude;
+
+      if (!updatedLat || !updatedLng) {
+        throw new Error('Coordinates missing after address update');
+      }
+      if (data.store.formatted_address !== '350 5th Ave, New York, NY 10118') {
+        throw new Error(`Expected updated formatted_address, got '${data.store.formatted_address}'`);
+      }
+    });
+
+    // Case 27: Store update with invalid address is rejected with 400 Bad Request
+    await assert('Case 27: Store update with invalid address is rejected with 400 Bad Request', async () => {
+      const invalidRes = await fetch(`${baseUrl}/api/stores/${geoStoreId}`, {
+        method: 'PATCH',
+        headers: authHeadersUser1,
+        body: JSON.stringify({
+          address: 'INVALID_ADDRESS_UNKNOWN_TERRITORY_XYZ',
+        }),
+      });
+
+      if (invalidRes.status !== 400) {
+        throw new Error(`Expected 400 Bad Request for invalid address, got ${invalidRes.status}`);
+      }
+
+      const errData = (await invalidRes.json()) as any;
+      if (errData.error !== 'Invalid Address') {
+        throw new Error(`Expected error 'Invalid Address', got '${errData.error}'`);
+      }
+    });
+
+    // Case 28: Temporary geocoding failure retains previously stored valid coordinates without deleting them
+    await assert('Case 28: Temporary geocoding failure retains previously stored valid coordinates', async () => {
+      // First get current valid coordinates
+      const currentRes = await fetch(`${baseUrl}/api/stores/${geoStoreId}`, {
+        headers: authHeadersUser1,
+      });
+      const currentData = (await currentRes.json()) as any;
+      const validLat = currentData.store.latitude;
+      const validLng = currentData.store.longitude;
+
+      if (!validLat || !validLng) {
+        throw new Error('Valid coordinates not present before temporary failure test');
+      }
+
+      // Update with address triggering temporary failure
+      const tempFailRes = await fetch(`${baseUrl}/api/stores/${geoStoreId}`, {
+        method: 'PATCH',
+        headers: authHeadersUser1,
+        body: JSON.stringify({
+          address: 'TEMPORARY_GEO_FAIL_AVENUE',
+        }),
+      });
+
+      if (tempFailRes.status !== 200) {
+        throw new Error(`Expected 200 OK preserving valid coordinates, got ${tempFailRes.status}`);
+      }
+
+      const afterData = (await tempFailRes.json()) as any;
+      if (afterData.store.latitude !== validLat || afterData.store.longitude !== validLng) {
+        throw new Error(
+          `Coordinates were unexpectedly modified or cleared! Before: ${validLat}, After: ${afterData.store.latitude}`
+        );
+      }
+    });
+
+    // Case 29: Cross-user security: User 2 cannot modify User 1's store location data (403)
+    await assert("Case 29: Security: User 2 cannot modify User 1's store location data (403)", async () => {
+      const locRes = await fetch(`${baseUrl}/api/stores/${geoStoreId}/location`, {
+        method: 'PATCH',
+        headers: authHeadersUser2,
+        body: JSON.stringify({
+          latitude: 40.7128,
+          longitude: -74.006,
+        }),
+      });
+
+      if (locRes.status !== 403) {
+        throw new Error(`Expected 403 Forbidden for User 2 location update, got ${locRes.status}`);
+      }
+
+      const patchRes = await fetch(`${baseUrl}/api/stores/${geoStoreId}`, {
+        method: 'PATCH',
+        headers: authHeadersUser2,
+        body: JSON.stringify({
+          address: 'Hacker Way, Menlo Park, CA',
+        }),
+      });
+
+      if (patchRes.status !== 403) {
+        throw new Error(`Expected 403 Forbidden for User 2 address update, got ${patchRes.status}`);
+      }
+    });
+
+    // Case 30: Zero secret exposure: Google Maps API key is never exposed in response objects
+    await assert('Case 30: Zero secret exposure: Google Maps API key is never exposed in response payloads', async () => {
+      const storeRes = await fetch(`${baseUrl}/api/stores/${geoStoreId}`, {
+        headers: authHeadersUser1,
+      });
+      const storeBody = await storeRes.text();
+
+      if (storeBody.includes('AIza') || storeBody.includes('key=') || storeBody.includes('apiKey')) {
+        throw new Error('Sensitive Google Maps API key found in store response!');
+      }
+
+      const geoRes = await fetch(`${baseUrl}/api/maps/geocode`, {
+        method: 'POST',
+        headers: authHeadersUser1,
+        body: JSON.stringify({
+          address: '10 Downing St, London',
+        }),
+      });
+
+      const geoBody = await geoRes.text();
+      if (geoBody.includes('AIza') || geoBody.includes('key=') || geoBody.includes('apiKey')) {
+        throw new Error('Sensitive Google Maps API key found in geocode response!');
+      }
+    });
   } finally {
     server!.close();
   }

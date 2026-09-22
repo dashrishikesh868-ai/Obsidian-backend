@@ -67,6 +67,8 @@ SUPABASE_STORAGE_BUCKET=storefront-assets
 VERCEL_API_TOKEN=your_vercel_bearer_token
 VERCEL_TEAM_ID=
 VERCEL_PROJECT_BASE_DOMAIN=obsidian.store
+# Google Maps Platform Integration
+GOOGLE_MAPS_API_KEY=your_google_maps_api_key_never_expose_to_client
 ```
 
 ---
@@ -78,11 +80,18 @@ VERCEL_PROJECT_BASE_DOMAIN=obsidian.store
 
 ### Store Management
 - `GET /api/stores/me` — Lists all stores owned by authenticated user. *(Auth required)*
-- `POST /api/stores` — Creates a new store with automatic collision-free slug. *(Auth required)*
-- `GET /api/stores/:id` — Gets store details. *(Auth required, ownership verified)*
-- `PATCH /api/stores/:id` — Updates store details and branding. *(Auth required, ownership verified)*
+- `POST /api/stores` — Creates a new store with automatic collision-free slug and automatic Google Maps address geocoding. *(Auth required)*
+- `GET /api/stores/:id` — Gets store details including location, coordinates, and formatted address. *(Auth required, ownership verified)*
+- `PATCH /api/stores/:id` — Updates store details and branding with automatic address geocoding. *(Auth required, ownership verified)*
+- `PUT /api/stores/:id` — Full update of store details with automatic address geocoding. *(Auth required, ownership verified)*
+- `PATCH /api/stores/:id/location` — Direct coordinates and Google Maps location update. *(Auth required, ownership verified)*
+- `DELETE /api/stores/:id` — Deletes store and cascades assets. *(Auth required, ownership verified)*
 - `POST /api/stores/:id/upload` — Multipart upload for store logo, banner, or product images. *(Auth required, ownership verified)*
 - `POST /api/stores/:id/select-template` — Selects design template. *(Auth required, ownership verified)*
+
+### Maps & Geolocation
+- `POST /api/maps/geocode` — Secure backend geocoding proxy converting address string to coordinates and place details without exposing the API key to clients. *(Auth required)*
+- `POST /api/maps/place-details` — Fetches verified place metadata by Google Place ID. *(Auth required)*
 
 ### Product Catalog
 - `GET /api/stores/:id/products` — Lists store products (supports `?search=` and `?category=`).
