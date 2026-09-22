@@ -176,9 +176,23 @@ CREATE TABLE IF NOT EXISTS public.orders (
     status TEXT NOT NULL DEFAULT 'pending', -- 'pending' | 'processing' | 'completed' | 'cancelled'
     date TIMESTAMPTZ DEFAULT NOW(),
     order_date TIMESTAMPTZ DEFAULT NOW(),
+    customer_email TEXT,
+    customer_phone TEXT,
+    customer_address TEXT,
+    payment_method TEXT,
+    items JSONB DEFAULT '[]'::jsonb,
+    total_amount NUMERIC(10, 2),
     created_at TIMESTAMPTZ DEFAULT NOW(),
     updated_at TIMESTAMPTZ DEFAULT NOW()
 );
+
+-- Idempotent column migrations for existing orders tables
+ALTER TABLE public.orders ADD COLUMN IF NOT EXISTS customer_email TEXT;
+ALTER TABLE public.orders ADD COLUMN IF NOT EXISTS customer_phone TEXT;
+ALTER TABLE public.orders ADD COLUMN IF NOT EXISTS customer_address TEXT;
+ALTER TABLE public.orders ADD COLUMN IF NOT EXISTS payment_method TEXT;
+ALTER TABLE public.orders ADD COLUMN IF NOT EXISTS items JSONB DEFAULT '[]'::jsonb;
+ALTER TABLE public.orders ADD COLUMN IF NOT EXISTS total_amount NUMERIC(10, 2);
 
 CREATE INDEX IF NOT EXISTS idx_orders_store_id ON public.orders(store_id);
 

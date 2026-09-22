@@ -913,19 +913,28 @@ export const dataStore = {
         ? order.id
         : generateNumericId();
 
+    const totalAmount = Number(order.total_price ?? order.total_amount ?? 0);
+    const orderItems = Array.isArray(order.items) ? order.items : [];
+
     if (isLiveSupabaseConfigured()) {
       const client = getSupabaseClient();
       const payload: Record<string, any> = {
         store_id: order.store_id,
         client_id: clientId,
         customer_name: order.customer_name,
+        customer_email: order.customer_email || null,
+        customer_phone: order.customer_phone || null,
+        customer_address: order.customer_address || null,
+        payment_method: order.payment_method || null,
         product_name: order.product_name,
         product_id: order.product_id ? String(order.product_id) : null,
         quantity: Number(order.quantity) || 1,
-        total_price: Number(order.total_price) || 0,
+        total_price: totalAmount,
+        total_amount: totalAmount,
+        items: orderItems,
         status: order.status || 'pending',
-        date: order.order_date || new Date().toISOString(),
-        order_date: order.order_date || new Date().toISOString(),
+        date: order.order_date || order.date || new Date().toISOString(),
+        order_date: order.order_date || order.date || new Date().toISOString(),
       };
 
       const { data, error } = await client.from('orders').insert(payload).select().single();
@@ -940,7 +949,14 @@ export const dataStore = {
         ...order,
         client_id: clientId,
         id: String(clientId),
-        order_date: order.order_date || new Date().toISOString(),
+        total_price: totalAmount,
+        total_amount: totalAmount,
+        items: orderItems,
+        customer_email: order.customer_email || null,
+        customer_phone: order.customer_phone || null,
+        customer_address: order.customer_address || null,
+        payment_method: order.payment_method || null,
+        order_date: order.order_date || order.date || new Date().toISOString(),
       };
       testMemOrders.set(String(newOrder.id), newOrder);
       return newOrder;
@@ -961,10 +977,31 @@ export const dataStore = {
     product_id: string | number;
     client_id?: number | null;
     customer_name: string;
+    customer_email?: string | null;
+    customer_phone?: string | null;
+    customer_address?: string | null;
+    payment_method?: string | null;
     quantity: number;
     status?: 'pending' | 'processing' | 'completed' | 'cancelled';
+    items?: any[] | null;
+    total_price?: number;
+    total_amount?: number;
   }): Promise<{ order: OrderRecord; remainingStock: number }> {
-    const { store_id, product_id, client_id, customer_name, quantity, status = 'pending' } = params;
+    const {
+      store_id,
+      product_id,
+      client_id,
+      customer_name,
+      customer_email,
+      customer_phone,
+      customer_address,
+      payment_method,
+      quantity,
+      status = 'pending',
+      items,
+      total_price,
+      total_amount,
+    } = params;
 
     if (quantity <= 0) {
       throw new Error('Quantity must be greater than zero');
@@ -1028,9 +1065,25 @@ export const dataStore = {
       product_id: String(product.id),
       client_id: client_id || generateNumericId(),
       customer_name,
+      customer_email: customer_email || null,
+      customer_phone: customer_phone || null,
+      customer_address: customer_address || null,
+      payment_method: payment_method || null,
       product_name: product.name,
       quantity,
       total_price: calculatedTotal,
+      total_amount: calculatedTotal,
+      items: items || [
+        {
+          productId: product.client_id || product.id,
+          productName: product.name,
+          quantity,
+          price: unitPrice,
+          unitPrice,
+          emoji: product.emoji,
+          image: product.image_url,
+        },
+      ],
       status,
     });
 
@@ -1038,6 +1091,130 @@ export const dataStore = {
       order,
       remainingStock: Number(updatedProduct.stock),
     };
+  },
+
+  /**
+   * Multi-Item Atomic Order Placement:
+   * Validates inventory across multiple items and deducts stock for all catalog items.
+   */
+  async placeMultiItemOrderAtomic(params: {
+    store_id: string;
+    items: any[];
+    client_id?: number | null;
+    customer_name: string;
+    customer_email?: string | null;
+    customer_phone?: string | null;
+    customer_address?: string | null;
+    payment_method?: string | null;
+    status?: 'pending' | 'processing' | 'completed' | 'cancelled';
+    total_price?: number;
+    total_amount?: number;
+  }): Promise<{ order: OrderRecord; remainingStocks: Array<{ productId: string | number; stock: number }> }> {
+    const {
+      store_id,
+      items,
+      client_id,
+      customer_name,
+      customer_email,
+      customer_phone,
+      customer_address,
+      payment_method,
+      status = 'pending',
+    } = params;
+
+    if (!items || items.length === 0) {
+      throw new Error('Order must contain at least one item');
+    }
+
+    const itemDeductions: Array<{ product: ProductRecord; qty: number; unitPrice: number }> = [];
+    let calculatedTotal = 0;
+    const remainingStocks: Array<{ productId: string | number; stock: number }> = [];
+
+    // Step 1: Pre-validate all items
+    for (const item of items) {
+      const rawPid = item.productId ?? item.product_id ?? item.id;
+      const qty = Number(item.quantity ?? item.qty ?? 1);
+      if (qty <= 0) {
+        throw new Error('Item quantity must be greater than zero');
+      }
+
+      let matchedProduct: ProductRecord | null = null;
+      if (rawPid !== undefined && rawPid !== null && String(rawPid).trim() !== '') {
+        matchedProduct = await this.getProductByClientOrBackendId(store_id, rawPid);
+      }
+
+      if (matchedProduct) {
+        if (matchedProduct.status !== 'active') {
+          throw new Error(`Product "${matchedProduct.name}" is currently inactive and cannot be ordered`);
+        }
+        if (Number(matchedProduct.stock || 0) < qty) {
+          const err: any = new Error(
+            `Insufficient inventory for "${matchedProduct.name}". Available: ${matchedProduct.stock}, requested: ${qty}.`
+          );
+          err.code = 'INSUFFICIENT_STOCK';
+          throw err;
+        }
+        const unitPrice =
+          matchedProduct.discount_price !== null && matchedProduct.discount_price !== undefined
+            ? Number(matchedProduct.discount_price)
+            : Number(matchedProduct.price);
+        calculatedTotal += unitPrice * qty;
+        itemDeductions.push({ product: matchedProduct, qty, unitPrice });
+      } else {
+        const itemPrice = Number(item.price ?? item.unitPrice ?? item.unit_price ?? 0);
+        calculatedTotal += itemPrice * qty;
+      }
+    }
+
+    // Step 2: Deduct stock for all matched products
+    for (const deduction of itemDeductions) {
+      const updated = await this.adjustStock(deduction.product.id, -deduction.qty);
+      remainingStocks.push({
+        productId: deduction.product.client_id || deduction.product.id,
+        stock: Number(updated.stock),
+      });
+    }
+
+    const finalTotal =
+      calculatedTotal > 0
+        ? Math.round(calculatedTotal * 100) / 100
+        : params.total_amount !== undefined && Number(params.total_amount) > 0
+        ? Number(params.total_amount)
+        : params.total_price !== undefined && Number(params.total_price) > 0
+        ? Number(params.total_price)
+        : 0;
+
+    const consolidatedName = items
+      .map(
+        (i) =>
+          `${i.productName || i.product_name || i.name || i.title || 'Product'} (x${
+            i.quantity || i.qty || 1
+          })`
+      )
+      .join(', ');
+
+    const totalQty = items.reduce((sum, i) => sum + Number(i.quantity || i.qty || 1), 0);
+    const primaryProductId = items[0]?.productId ?? items[0]?.product_id ?? null;
+
+    // Step 3: Insert order
+    const order = await this.createOrder({
+      store_id,
+      product_id: primaryProductId ? String(primaryProductId) : null,
+      client_id: client_id || generateNumericId(),
+      customer_name,
+      customer_email: customer_email || null,
+      customer_phone: customer_phone || null,
+      customer_address: customer_address || null,
+      payment_method: payment_method || null,
+      product_name: consolidatedName,
+      quantity: totalQty,
+      total_price: finalTotal,
+      total_amount: finalTotal,
+      items,
+      status,
+    });
+
+    return { order, remainingStocks };
   },
 
   async updateOrderStatus(

@@ -740,7 +740,7 @@ export const swaggerSpec = {
       },
       post: {
         tags: ['Orders'],
-        summary: 'Place a new customer order with atomic inventory deduction (Public checkout)',
+        summary: 'Place a new customer order with atomic inventory deduction (Supports nested items or single product)',
         parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'string' } }],
         requestBody: {
           required: true,
@@ -751,10 +751,26 @@ export const swaggerSpec = {
                 properties: {
                   id: { type: 'integer', example: 17290123 },
                   customerName: { type: 'string', example: 'Jane Doe' },
+                  customerPhone: { type: 'string', example: '+91 98765 43210' },
+                  customerAddress: { type: 'string', example: '42 Regent St, London' },
+                  paymentMethod: { type: 'string', example: 'card' },
+                  items: {
+                    type: 'array',
+                    items: {
+                      type: 'object',
+                      properties: {
+                        productId: { type: 'integer', example: 101 },
+                        productName: { type: 'string', example: 'Monolith Overcoat' },
+                        quantity: { type: 'integer', default: 1 },
+                        price: { type: 'number', example: 450 },
+                      },
+                    },
+                  },
                   productName: { type: 'string', example: 'Monolith Overcoat (x1)' },
                   productId: { type: 'integer', example: 101 },
                   quantity: { type: 'integer', default: 1 },
                   totalPrice: { type: 'number', example: 450 },
+                  totalAmount: { type: 'number', example: 450 },
                   status: { type: 'string', enum: ['pending', 'processing', 'completed', 'cancelled'], default: 'processing' },
                 },
               },
@@ -773,6 +789,33 @@ export const swaggerSpec = {
         parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'string' } }],
         responses: {
           200: { description: 'All orders cleared' },
+        },
+      },
+    },
+    '/api/stores/{id}/orders/{orderId}': {
+      get: {
+        tags: ['Orders'],
+        summary: 'Retrieve a single order by ID or client ID',
+        security: [{ BearerAuth: [] }, { MockUserHeaders: [] }],
+        parameters: [
+          { name: 'id', in: 'path', required: true, schema: { type: 'string' } },
+          { name: 'orderId', in: 'path', required: true, schema: { type: 'string' } },
+        ],
+        responses: {
+          200: { description: 'Single order details' },
+          404: { description: 'Order not found' },
+        },
+      },
+      delete: {
+        tags: ['Orders'],
+        summary: 'Delete a single order',
+        security: [{ BearerAuth: [] }, { MockUserHeaders: [] }],
+        parameters: [
+          { name: 'id', in: 'path', required: true, schema: { type: 'string' } },
+          { name: 'orderId', in: 'path', required: true, schema: { type: 'string' } },
+        ],
+        responses: {
+          200: { description: 'Order deleted successfully' },
         },
       },
     },
@@ -801,20 +844,6 @@ export const swaggerSpec = {
         },
         responses: {
           200: { description: 'Order status updated' },
-        },
-      },
-    },
-    '/api/stores/{id}/orders/{orderId}': {
-      delete: {
-        tags: ['Orders'],
-        summary: 'Delete a single order',
-        security: [{ BearerAuth: [] }, { MockUserHeaders: [] }],
-        parameters: [
-          { name: 'id', in: 'path', required: true, schema: { type: 'string' } },
-          { name: 'orderId', in: 'path', required: true, schema: { type: 'string' } },
-        ],
-        responses: {
-          200: { description: 'Order deleted successfully' },
         },
       },
     },

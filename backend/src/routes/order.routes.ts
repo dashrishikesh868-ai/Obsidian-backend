@@ -9,19 +9,63 @@ import { toFrontendOrder, generateNumericId } from '../types/index.js';
 
 const router = Router({ mergeParams: true });
 
-const createOrderSchema = z.object({
-  id: z.coerce.number().optional(),
-  client_id: z.coerce.number().optional(),
+const orderItemSchema = z.object({
+  id: z.union([z.string(), z.number()]).optional(),
   productId: z.union([z.string(), z.number()]).optional().nullable(),
   product_id: z.union([z.string(), z.number()]).optional().nullable(),
-  customerName: z.string().optional(),
-  customer_name: z.string().optional(),
+  name: z.string().optional(),
   productName: z.string().optional(),
   product_name: z.string().optional(),
-  quantity: z.coerce.number().int().positive('Quantity must be greater than zero').default(1),
-  totalPrice: z.coerce.number().optional(),
-  total_price: z.coerce.number().optional(),
+  title: z.string().optional(),
+  quantity: z.coerce.number().int().positive('Item quantity must be greater than zero').default(1),
+  qty: z.coerce.number().int().positive().optional(),
+  price: z.coerce.number().min(0, 'Item price cannot be negative').optional(),
+  unitPrice: z.coerce.number().min(0).optional(),
+  unit_price: z.coerce.number().min(0).optional(),
+  emoji: z.string().optional(),
+  image: z.string().optional().nullable(),
+});
+
+const createOrderSchema = z.object({
+  id: z.union([z.string(), z.number()]).optional(),
+  client_id: z.union([z.string(), z.number()]).optional(),
+
+  // Customer identity & contact
+  customerName: z.string().optional(),
+  customer_name: z.string().optional(),
+  customerEmail: z.string().email().optional().or(z.literal('')),
+  customer_email: z.string().email().optional().or(z.literal('')),
+  customerPhone: z.string().optional(),
+  customer_phone: z.string().optional(),
+  phone: z.string().optional(),
+  customerAddress: z.string().optional(),
+  customer_address: z.string().optional(),
+  address: z.string().optional(),
+  paymentMethod: z.string().optional(),
+  payment_method: z.string().optional(),
+
+  // Nested line items
+  items: z.array(orderItemSchema).optional(),
+  order_items: z.array(orderItemSchema).optional(),
+
+  // Single-product backward compatibility
+  productId: z.union([z.string(), z.number()]).optional().nullable(),
+  product_id: z.union([z.string(), z.number()]).optional().nullable(),
+  productName: z.string().optional(),
+  product_name: z.string().optional(),
+  quantity: z.coerce.number().int().positive('Quantity must be greater than zero').optional(),
+
+  // Pricing variations
+  totalPrice: z.coerce.number().min(0).optional(),
+  total_price: z.coerce.number().min(0).optional(),
+  totalAmount: z.coerce.number().min(0).optional(),
+  total_amount: z.coerce.number().min(0).optional(),
+  total: z.coerce.number().min(0).optional(),
+
+  // Status & Date
   status: z.enum(['pending', 'processing', 'completed', 'cancelled']).default('pending'),
+  date: z.string().optional(),
+  order_date: z.string().optional(),
 });
 
 const updateOrderStatusSchema = z.object({
@@ -63,8 +107,36 @@ router.get(
 );
 
 /**
+ * GET /api/stores/:id/orders/:orderId
+ * Retrieves a single order by ID or client ID
+ */
+router.get(
+  '/:orderId',
+  requireAuth,
+  verifyStoreOwnership,
+  async (req, res, next) => {
+    try {
+      const { orderId, id: storeId } = req.params;
+      const order = await dataStore.getOrderByClientOrBackendId(storeId, orderId);
+      if (!order || order.store_id !== storeId) {
+        res.status(404).json({ error: 'Not Found', message: 'Order not found in this store' });
+        return;
+      }
+
+      res.status(200).json({
+        order: toFrontendOrder(order),
+        rawOrder: order,
+      });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
+/**
  * POST /api/stores/:id/orders
- * Atomic customer order placement with server-calculated price and verified stock
+ * Places a customer order supporting either nested line items or legacy single-item format,
+ * with atomic inventory check, server price calculation, and real-time updates.
  */
 router.post(
   '/',
@@ -79,34 +151,109 @@ router.post(
       }
 
       const b = req.body;
-      const rawProductId = b.productId !== undefined ? b.productId : b.product_id;
       const customerName = (b.customerName || b.customer_name || 'Valued Customer').trim();
-      const quantity = b.quantity ?? 1;
+      const customerEmail = (b.customerEmail || b.customer_email || '').trim() || null;
+      const customerPhone = (b.customerPhone || b.customer_phone || b.phone || '').trim() || null;
+      const customerAddress = (b.customerAddress || b.customer_address || b.address || '').trim() || null;
+      const paymentMethod = (b.paymentMethod || b.payment_method || '').trim() || null;
       const clientId = b.id || b.client_id || generateNumericId();
 
-      // Find product if specified
+      const rawItems = Array.isArray(b.items) && b.items.length > 0
+        ? b.items
+        : Array.isArray(b.order_items) && b.order_items.length > 0
+        ? b.order_items
+        : null;
+
+      const totalGiven =
+        b.totalAmount !== undefined && Number(b.totalAmount) >= 0
+          ? Number(b.totalAmount)
+          : b.total_amount !== undefined && Number(b.total_amount) >= 0
+          ? Number(b.total_amount)
+          : b.totalPrice !== undefined && Number(b.totalPrice) >= 0
+          ? Number(b.totalPrice)
+          : b.total_price !== undefined && Number(b.total_price) >= 0
+          ? Number(b.total_price)
+          : b.total !== undefined && Number(b.total) >= 0
+          ? Number(b.total)
+          : undefined;
+
+      // ── BRANCH 1: Nested Line Items (Cart Checkout) ──
+      if (rawItems && rawItems.length > 0) {
+        const { order, remainingStocks } = await dataStore.placeMultiItemOrderAtomic({
+          store_id: storeId,
+          items: rawItems,
+          client_id: clientId,
+          customer_name: customerName,
+          customer_email: customerEmail,
+          customer_phone: customerPhone,
+          customer_address: customerAddress,
+          payment_method: paymentMethod,
+          status: b.status || 'pending',
+          total_price: totalGiven,
+          total_amount: totalGiven,
+        });
+
+        const formatted = toFrontendOrder(order);
+
+        realtimeService.broadcast(storeId, 'ORDER_CREATED', { order: formatted });
+        for (const rem of remainingStocks) {
+          realtimeService.broadcast(storeId, 'STOCK_UPDATED', {
+            productId: rem.productId,
+            stock: rem.stock,
+          });
+        }
+
+        res.status(201).json({
+          message: 'Order created successfully',
+          order: formatted,
+          rawOrder: order,
+          remainingStocks,
+        });
+        return;
+      }
+
+      // ── BRANCH 2: Single Product Format (Direct / Legacy) ──
+      const rawProductId = b.productId !== undefined ? b.productId : b.product_id;
+      const quantity = b.quantity ?? 1;
+
       let matchedProduct = null;
-      if (rawProductId) {
+      if (rawProductId !== undefined && rawProductId !== null && String(rawProductId).trim() !== '') {
         matchedProduct = await dataStore.getProductByClientOrBackendId(storeId, rawProductId);
       }
 
       if (!matchedProduct) {
-        // If product cannot be resolved, check if product name was provided directly
+        // If product id is absent or cannot be resolved, check if product name was provided directly
         if (!b.productName && !b.product_name) {
-          res.status(400).json({ error: 'Bad Request', message: 'A valid product is required to place an order.' });
+          res.status(400).json({
+            error: 'Bad Request',
+            message: 'A valid product (productId, productName, or items array) is required to place an order.',
+          });
           return;
         }
 
-        // Create standalone order if product id wasn't matched
+        // Standalone order with custom item name
+        const finalPrice = totalGiven !== undefined ? totalGiven : 0;
         const order = await dataStore.createOrder({
           store_id: storeId,
           product_id: null,
           client_id: clientId,
           customer_name: customerName,
+          customer_email: customerEmail,
+          customer_phone: customerPhone,
+          customer_address: customerAddress,
+          payment_method: paymentMethod,
           product_name: b.productName || b.product_name,
           quantity,
-          total_price: Number(b.totalPrice || b.total_price || 0),
+          total_price: finalPrice,
+          total_amount: finalPrice,
           status: b.status || 'pending',
+          items: [
+            {
+              productName: b.productName || b.product_name,
+              quantity,
+              price: finalPrice,
+            },
+          ],
         });
 
         const formatted = toFrontendOrder(order);
@@ -120,14 +267,20 @@ router.post(
         return;
       }
 
-      // Execute atomic order placement with inventory lock & deduction
+      // Atomic placement with catalog inventory check & deduction
       const { order, remainingStock } = await dataStore.placeOrderAtomic({
         store_id: storeId,
         product_id: matchedProduct.id,
         client_id: clientId,
         customer_name: customerName,
+        customer_email: customerEmail,
+        customer_phone: customerPhone,
+        customer_address: customerAddress,
+        payment_method: paymentMethod,
         quantity,
         status: b.status || 'pending',
+        total_price: totalGiven,
+        total_amount: totalGiven,
       });
 
       const formatted = toFrontendOrder(order, matchedProduct.client_id ? Number(matchedProduct.client_id) : null);

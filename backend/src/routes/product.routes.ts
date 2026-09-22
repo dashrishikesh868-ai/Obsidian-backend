@@ -67,6 +67,30 @@ router.get(
 );
 
 /**
+ * GET /api/stores/:id/products/:productId
+ * Retrieves a single product by client numeric ID or UUID
+ */
+router.get(
+  '/:productId',
+  async (req, res, next) => {
+    try {
+      const { productId, id: storeId } = req.params;
+      const product = await dataStore.getProductByClientOrBackendId(storeId, productId);
+      if (!product || product.store_id !== storeId) {
+        res.status(404).json({ error: 'Not Found', message: 'Product not found' });
+        return;
+      }
+      res.status(200).json({
+        product: toFrontendProduct(product),
+        rawProduct: product,
+      });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
+/**
  * POST /api/stores/:id/products
  * Creates a new product for the store
  */

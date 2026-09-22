@@ -67,17 +67,43 @@ export interface ProductRecord {
   updated_at?: string;
 }
 
+export interface OrderItem {
+  id?: number | string;
+  productId?: number | string | null;
+  product_id?: number | string | null;
+  name?: string;
+  productName?: string;
+  product_name?: string;
+  title?: string;
+  quantity: number;
+  qty?: number;
+  price?: number;
+  unitPrice?: number;
+  unit_price?: number;
+  emoji?: string;
+  image?: string | null;
+}
+
 export interface OrderRecord {
   id: string;
   store_id: string;
   product_id?: string | null;
   client_id?: number | null;
   customer_name: string;
+  customer_email?: string | null;
+  customer_phone?: string | null;
+  customer_address?: string | null;
+  payment_method?: string | null;
   product_name: string;
   quantity: number;
   total_price: number;
+  total_amount?: number;
+  items?: OrderItem[] | null;
   status: 'pending' | 'processing' | 'completed' | 'cancelled';
   order_date?: string;
+  date?: string;
+  created_at?: string;
+  updated_at?: string;
 }
 
 export interface DeploymentRecord {
@@ -151,12 +177,31 @@ export interface FrontendOrderDTO {
   id: number;
   backendId?: string;
   customerName: string;
+  customer_name?: string;
+  customerEmail?: string | null;
+  customer_email?: string | null;
+  customerPhone?: string | null;
+  customer_phone?: string | null;
+  phone?: string | null;
+  customerAddress?: string | null;
+  customer_address?: string | null;
+  address?: string | null;
+  paymentMethod?: string | null;
+  payment_method?: string | null;
   productName: string;
+  product_name?: string;
   productId?: number | string | null;
+  product_id?: string | null;
   quantity: number;
   totalPrice: number;
+  total_price?: number;
+  totalAmount?: number;
+  total_amount?: number;
+  items?: OrderItem[];
+  order_items?: OrderItem[];
   status: 'pending' | 'processing' | 'completed' | 'cancelled';
   date: string;
+  order_date?: string;
 }
 
 export interface FrontendStoreDTO {
@@ -272,13 +317,7 @@ export function toFrontendProduct(product: ProductRecord): FrontendProductDTO & 
 export function toFrontendOrder(
   order: OrderRecord,
   productClientId?: number | null
-): FrontendOrderDTO & {
-  customer_name?: string;
-  product_name?: string;
-  product_id?: string | null;
-  total_price?: number;
-  order_date?: string;
-} {
+): FrontendOrderDTO {
   const numericId =
     order.client_id !== undefined && order.client_id !== null
       ? Number(order.client_id)
@@ -286,21 +325,38 @@ export function toFrontendOrder(
       ? order.id
       : generateNumericId(String(order.id));
 
+  const total = Number(order.total_price ?? order.total_amount ?? 0);
+  const items = Array.isArray(order.items) ? order.items : [];
+
   return {
     id: numericId,
     backendId: String(order.id),
     customerName: order.customer_name,
     customer_name: order.customer_name,
+    customerEmail: order.customer_email || null,
+    customer_email: order.customer_email || null,
+    customerPhone: order.customer_phone || null,
+    customer_phone: order.customer_phone || null,
+    phone: order.customer_phone || null,
+    customerAddress: order.customer_address || null,
+    customer_address: order.customer_address || null,
+    address: order.customer_address || null,
+    paymentMethod: order.payment_method || null,
+    payment_method: order.payment_method || null,
     productName: order.product_name,
     product_name: order.product_name,
     productId: productClientId ?? order.product_id,
     product_id: order.product_id,
     quantity: Number(order.quantity),
-    totalPrice: Number(order.total_price),
-    total_price: Number(order.total_price),
+    totalPrice: total,
+    total_price: total,
+    totalAmount: total,
+    total_amount: total,
+    items,
+    order_items: items,
     status: order.status,
-    date: order.order_date || new Date().toISOString(),
-    order_date: order.order_date || new Date().toISOString(),
+    date: order.order_date || order.date || new Date().toISOString(),
+    order_date: order.order_date || order.date || new Date().toISOString(),
   };
 }
 

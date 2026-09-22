@@ -794,6 +794,218 @@ async function runTests() {
       const stillPresent = dataMeAfter.stores?.some((s: any) => s.id === createdStoreId);
       if (stillPresent) throw new Error('Deleted store still found in user stores list');
     });
+
+    // ── ORDERS API SPECIFICATION & INTEGRATION TEST SUITE ──
+    let multiItemOrderId = '';
+    let multiItemClientId = 77112233;
+
+    // Case 14: Place multi-item order (POST /api/stores/:id/orders) with nested items, customerPhone, customerAddress, totalAmount
+    await assert('Case 14: Place multi-item order with items, customerPhone, customerAddress, and totalAmount', async () => {
+      // First create two products in defaultStoreId to buy
+      const p1Res = await fetch(`${baseUrl}/api/stores/${defaultStoreId}/products`, {
+        method: 'POST',
+        headers: authHeadersUser1,
+        body: JSON.stringify({
+          name: 'Obsidian Velvet Blazer',
+          price: 150,
+          stock: 20,
+          category: 'Apparel',
+        }),
+      });
+      const p1Data = (await p1Res.json()) as any;
+      const prod1Id = p1Data.product.id;
+
+      const p2Res = await fetch(`${baseUrl}/api/stores/${defaultStoreId}/products`, {
+        method: 'POST',
+        headers: authHeadersUser1,
+        body: JSON.stringify({
+          name: 'Obsidian Signet Ring',
+          price: 80,
+          stock: 15,
+          category: 'Jewelry',
+        }),
+      });
+      const p2Data = (await p2Res.json()) as any;
+      const prod2Id = p2Data.product.id;
+
+      const orderPayload = {
+        id: multiItemClientId,
+        customerName: 'Eleanor Vance',
+        customerPhone: '+44 7700 900077',
+        phone: '+44 7700 900077',
+        customerAddress: '10 Downing Mews, London, SW1A 2AA',
+        address: '10 Downing Mews, London, SW1A 2AA',
+        customerEmail: 'eleanor@vance-atelier.co.uk',
+        paymentMethod: 'card',
+        items: [
+          {
+            productId: prod1Id,
+            productName: 'Obsidian Velvet Blazer',
+            quantity: 2,
+            price: 150,
+          },
+          {
+            productId: prod2Id,
+            productName: 'Obsidian Signet Ring',
+            quantity: 1,
+            price: 80,
+          },
+        ],
+        totalAmount: 380,
+        totalPrice: 380,
+        status: 'processing',
+      };
+
+      const res = await fetch(`${baseUrl}/api/stores/${defaultStoreId}/orders`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(orderPayload),
+      });
+
+      if (res.status !== 201) {
+        const errText = await res.text();
+        throw new Error(`Expected 201 Created, got ${res.status}: ${errText}`);
+      }
+
+      const resData = (await res.json()) as any;
+      if (!resData.order) throw new Error('Order missing in response');
+      if (resData.order.customerName !== 'Eleanor Vance') throw new Error('Customer name mismatch');
+      if (resData.order.customerPhone !== '+44 7700 900077') throw new Error('Customer phone mismatch');
+      if (resData.order.customerAddress !== '10 Downing Mews, London, SW1A 2AA') throw new Error('Customer address mismatch');
+      if (resData.order.paymentMethod !== 'card') throw new Error('Payment method mismatch');
+      if (resData.order.totalAmount !== 380 && resData.order.totalPrice !== 380) throw new Error('Total amount mismatch');
+      if (!Array.isArray(resData.order.items) || resData.order.items.length !== 2) throw new Error('Items array missing or length mismatch');
+
+      multiItemOrderId = resData.order.backendId || String(resData.order.id);
+
+      // Verify stock was decremented on both items
+      const checkP1 = await fetch(`${baseUrl}/api/stores/${defaultStoreId}/products/${prod1Id}`, {
+        headers: authHeadersUser1,
+      });
+      const checkP1Data = (await checkP1.json()) as any;
+      if (checkP1Data.product.stock !== 18) throw new Error(`Product 1 stock expected 18, got ${checkP1Data.product.stock}`);
+
+      const checkP2 = await fetch(`${baseUrl}/api/stores/${defaultStoreId}/products/${prod2Id}`, {
+        headers: authHeadersUser1,
+      });
+      const checkP2Data = (await checkP2.json()) as any;
+      if (checkP2Data.product.stock !== 14) throw new Error(`Product 2 stock expected 14, got ${checkP2Data.product.stock}`);
+    });
+
+    // Case 15: Retrieve single order (GET /api/stores/:id/orders/:orderId)
+    await assert('Case 15: Retrieve single order details (GET /api/stores/:id/orders/:orderId)', async () => {
+      // By client ID
+      const resByClient = await fetch(`${baseUrl}/api/stores/${defaultStoreId}/orders/${multiItemClientId}`, {
+        headers: authHeadersUser1,
+      });
+      if (resByClient.status !== 200) throw new Error(`Expected 200 by clientId, got ${resByClient.status}`);
+      const dataClient = (await resByClient.json()) as any;
+      if (dataClient.order.customerName !== 'Eleanor Vance') throw new Error('Customer mismatch in GET by clientId');
+      if (dataClient.order.totalPrice !== 380) throw new Error('Total mismatch in GET by clientId');
+
+      // By backend ID
+      const resByBackend = await fetch(`${baseUrl}/api/stores/${defaultStoreId}/orders/${multiItemOrderId}`, {
+        headers: authHeadersUser1,
+      });
+      if (resByBackend.status !== 200) throw new Error(`Expected 200 by backendId, got ${resByBackend.status}`);
+    });
+
+    // Case 16: Place legacy single-item order (backward compatibility)
+    await assert('Case 16: Place legacy single-product order (productId, productName, quantity, totalPrice)', async () => {
+      const legacyPayload = {
+        id: 99118822,
+        customerName: 'Marcus Aurelius',
+        productName: 'Custom Obsidian Sculpture',
+        quantity: 1,
+        totalPrice: 950,
+        status: 'pending',
+      };
+
+      const res = await fetch(`${baseUrl}/api/stores/${defaultStoreId}/orders`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(legacyPayload),
+      });
+
+      if (res.status !== 201) throw new Error(`Expected 201, got ${res.status}`);
+      const data = (await res.json()) as any;
+      if (data.order.customerName !== 'Marcus Aurelius') throw new Error('Customer mismatch');
+      if (data.order.productName !== 'Custom Obsidian Sculpture') throw new Error('Product name mismatch');
+      if (data.order.totalPrice !== 950) throw new Error('Total price mismatch');
+    });
+
+    // Case 17: Update order status (PATCH /api/stores/:id/orders/:orderId/status)
+    await assert('Case 17: Update order status (PATCH /api/stores/:id/orders/:orderId/status)', async () => {
+      const res = await fetch(`${baseUrl}/api/stores/${defaultStoreId}/orders/${multiItemClientId}/status`, {
+        method: 'PATCH',
+        headers: authHeadersUser1,
+        body: JSON.stringify({ status: 'completed' }),
+      });
+
+      if (res.status !== 200) throw new Error(`Expected 200, got ${res.status}`);
+      const data = (await res.json()) as any;
+      if (data.order.status !== 'completed') throw new Error(`Expected status 'completed', got '${data.order.status}'`);
+    });
+
+    // Case 18: Delete single order (DELETE /api/stores/:id/orders/:orderId)
+    await assert('Case 18: Delete single order (DELETE /api/stores/:id/orders/:orderId)', async () => {
+      const delRes = await fetch(`${baseUrl}/api/stores/${defaultStoreId}/orders/${multiItemClientId}`, {
+        method: 'DELETE',
+        headers: authHeadersUser1,
+      });
+
+      if (delRes.status !== 200) throw new Error(`Expected 200 on DELETE, got ${delRes.status}`);
+
+      // Verify subsequent GET returns 404
+      const getRes = await fetch(`${baseUrl}/api/stores/${defaultStoreId}/orders/${multiItemClientId}`, {
+        headers: authHeadersUser1,
+      });
+      if (getRes.status !== 404) throw new Error(`Expected 404 after order deletion, got ${getRes.status}`);
+    });
+
+    // Case 19: Validation Error: Missing product identifier or items rejected with 400
+    await assert('Case 19: Missing product identifier and items array rejected with 400', async () => {
+      const invalidRes = await fetch(`${baseUrl}/api/stores/${defaultStoreId}/orders`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          customerName: 'Ghost Buyer',
+          // No items, no productId, no productName
+        }),
+      });
+
+      if (invalidRes.status !== 400) throw new Error(`Expected 400 Bad Request, got ${invalidRes.status}`);
+    });
+
+    // Case 20: Validation Error: Insufficient stock rejected with 400 INSUFFICIENT_STOCK
+    await assert('Case 20: Order exceeding available inventory stock rejected with 400 INSUFFICIENT_STOCK', async () => {
+      const pRes = await fetch(`${baseUrl}/api/stores/${defaultStoreId}/products`, {
+        method: 'POST',
+        headers: authHeadersUser1,
+        body: JSON.stringify({
+          name: 'Scarce Relic',
+          price: 1000,
+          stock: 2,
+        }),
+      });
+      const pData = (await pRes.json()) as any;
+      const scarceId = pData.product.id;
+
+      const overOrderRes = await fetch(`${baseUrl}/api/stores/${defaultStoreId}/orders`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          customerName: 'Greedy Collector',
+          items: [{ productId: scarceId, quantity: 999 }],
+        }),
+      });
+
+      if (overOrderRes.status !== 400) throw new Error(`Expected 400 for oversell, got ${overOrderRes.status}`);
+      const errData = (await overOrderRes.json()) as any;
+      if (errData.error !== 'INSUFFICIENT_STOCK') {
+        throw new Error(`Expected error 'INSUFFICIENT_STOCK', got '${errData.error}'`);
+      }
+    });
   } finally {
     server!.close();
   }
