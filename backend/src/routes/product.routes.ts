@@ -74,7 +74,7 @@ router.get(
   '/:productId',
   async (req, res, next) => {
     try {
-      const { productId, id: storeId } = req.params;
+      const { productId, id: storeId } = req.params as { productId: string; id: string };
       const product = await dataStore.getProductByClientOrBackendId(storeId, productId);
       if (!product || product.store_id !== storeId) {
         res.status(404).json({ error: 'Not Found', message: 'Product not found' });
