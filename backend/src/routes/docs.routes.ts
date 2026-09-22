@@ -295,6 +295,32 @@ export const swaggerSpec = {
         },
       },
     },
+    '/api/auth/update-password': {
+      post: {
+        tags: ['Authentication'],
+        summary: 'Update password for the authenticated user',
+        security: [{ BearerAuth: [] }, { MockUserHeaders: [] }],
+        requestBody: {
+          required: true,
+          content: {
+            'application/json': {
+              schema: {
+                type: 'object',
+                required: ['password'],
+                properties: {
+                  password: { type: 'string', minLength: 6, example: 'newSecurePassword123' },
+                },
+              },
+            },
+          },
+        },
+        responses: {
+          200: { description: 'Password updated successfully' },
+          400: { description: 'Validation or update error' },
+          401: { description: 'Unauthorized' },
+        },
+      },
+    },
     '/api/account/state': {
       get: {
         tags: ['Account'],
@@ -493,6 +519,44 @@ export const swaggerSpec = {
           403: { description: 'Forbidden' },
         },
       },
+      put: {
+        tags: ['Stores'],
+        summary: 'Replace/update full store attributes',
+        security: [{ BearerAuth: [] }, { MockUserHeaders: [] }],
+        parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'string' } }],
+        requestBody: {
+          content: {
+            'application/json': {
+              schema: {
+                type: 'object',
+                properties: {
+                  name: { type: 'string' },
+                  business_type: { type: 'string' },
+                  description: { type: 'string' },
+                  currency: { type: 'string' },
+                  address: { type: 'string' },
+                  selected_template_id: { type: 'string' },
+                },
+              },
+            },
+          },
+        },
+        responses: {
+          200: { description: 'Store updated' },
+          403: { description: 'Forbidden' },
+        },
+      },
+      delete: {
+        tags: ['Stores'],
+        summary: 'Delete store and cascade all associated products and orders',
+        security: [{ BearerAuth: [] }, { MockUserHeaders: [] }],
+        parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'string' } }],
+        responses: {
+          200: { description: 'Store deleted successfully' },
+          403: { description: 'Forbidden' },
+          404: { description: 'Store not found' },
+        },
+      },
     },
     '/api/stores/{id}/location': {
       patch: {
@@ -641,6 +705,30 @@ export const swaggerSpec = {
       },
     },
     '/api/stores/{id}/products/{productId}': {
+      get: {
+        tags: ['Products'],
+        summary: 'Retrieve a single product by client numeric ID or UUID',
+        parameters: [
+          { name: 'id', in: 'path', required: true, schema: { type: 'string' } },
+          { name: 'productId', in: 'path', required: true, schema: { type: 'string' } },
+        ],
+        responses: {
+          200: {
+            description: 'Product details',
+            content: {
+              'application/json': {
+                schema: {
+                  type: 'object',
+                  properties: {
+                    product: { $ref: '#/components/schemas/Product' },
+                  },
+                },
+              },
+            },
+          },
+          404: { description: 'Product not found' },
+        },
+      },
       put: {
         tags: ['Products'],
         summary: 'Update an existing product (resolves numeric client ID or UUID)',
