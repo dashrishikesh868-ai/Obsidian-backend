@@ -217,6 +217,7 @@ CREATE TABLE IF NOT EXISTS public.deployments (
     deployment_url TEXT NOT NULL,
     live_url TEXT,
     status TEXT NOT NULL DEFAULT 'BUILDING',
+    error_message TEXT,
     created_at TIMESTAMPTZ DEFAULT NOW(),
     updated_at TIMESTAMPTZ DEFAULT NOW()
 );
@@ -224,6 +225,7 @@ CREATE TABLE IF NOT EXISTS public.deployments (
 -- Idempotent column migrations for existing deployments table
 ALTER TABLE public.deployments ADD COLUMN IF NOT EXISTS vercel_project_id TEXT;
 ALTER TABLE public.deployments ADD COLUMN IF NOT EXISTS live_url TEXT;
+ALTER TABLE public.deployments ADD COLUMN IF NOT EXISTS error_message TEXT;
 ALTER TABLE public.deployments ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ DEFAULT NOW();
 
 CREATE INDEX IF NOT EXISTS idx_deployments_store_id ON public.deployments(store_id);

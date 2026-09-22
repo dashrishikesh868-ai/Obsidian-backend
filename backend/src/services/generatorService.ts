@@ -8,8 +8,8 @@ export interface GeneratedFile {
 }
 
 export const generatorService = {
-  compileStorefront(store: StoreRecord, products: ProductRecord[]): GeneratedFile[] {
-    const template = templateService.getTemplateById(store.selected_template_id);
+  compileStorefront(store: StoreRecord, products: ProductRecord[], templateId?: string): GeneratedFile[] {
+    const template = templateService.getTemplateById(templateId || store.selected_template_id);
     const activeProducts = products.filter((p) => p.status === 'active');
 
     const storeConfig = {

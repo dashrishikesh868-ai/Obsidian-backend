@@ -2,6 +2,7 @@ process.env.NODE_ENV = 'test';
 import { createApp } from '../src/app.js';
 import { storageBootstrap } from '../src/services/storageBootstrap.js';
 import { env } from '../src/config/env.js';
+import { dataStore } from '../src/services/dataStore.js';
 import { Server } from 'http';
 import jwt from 'jsonwebtoken';
 
@@ -1405,6 +1406,71 @@ async function runTests() {
       const data = (await deployRes.json()) as any;
       if (!data.success || !data.liveUrl) {
         throw new Error('Custom template deploy failed to return success and liveUrl');
+      }
+    });
+
+    // Case 41: State mapping verification (friendly status messages)
+    await assert('Case 41: State mapping: Returns exact state enum and friendly statusMessage', async () => {
+      const res = await fetch(`${baseUrl}/api/stores/${storeId}/deployment-status`, {
+        headers: authHeadersUser1,
+      });
+
+      if (res.status !== 200) throw new Error(`Expected 200 OK, got ${res.status}`);
+      const data = (await res.json()) as any;
+      if (data.state !== 'READY') {
+        throw new Error(`Expected state READY, got ${data.state}`);
+      }
+      if (data.statusMessage !== 'Deployment successful') {
+        throw new Error(`Expected statusMessage 'Deployment successful', got '${data.statusMessage}'`);
+      }
+    });
+
+    // Case 42: Status polling idempotency (does not create duplicate deployments)
+    await assert('Case 42: Polling deployment-status does not create duplicate deployments', async () => {
+      const firstRes = await fetch(`${baseUrl}/api/stores/${storeId}/deployment-status`, {
+        headers: authHeadersUser1,
+      });
+      const firstData = (await firstRes.json()) as any;
+
+      // Poll again twice
+      await fetch(`${baseUrl}/api/stores/${storeId}/deployment-status`, { headers: authHeadersUser1 });
+      const thirdRes = await fetch(`${baseUrl}/api/stores/${storeId}/deployment-status`, {
+        headers: authHeadersUser1,
+      });
+      const thirdData = (await thirdRes.json()) as any;
+
+      if (firstData.deploymentId !== thirdData.deploymentId) {
+        throw new Error('Deployment ID changed during polling! Duplicate deployment was created.');
+      }
+    });
+
+    // Case 43: Failed deployment error mapping and reporting
+    await assert('Case 43: Failed deployment correctly maps ERROR state and statusMessage', async () => {
+      // Create a simulated error deployment for User 2
+      await dataStore.createDeployment({
+        store_id: user2StoreId,
+        vercel_project_id: 'prj_fail_test',
+        vercel_deployment_id: 'dpl_fail_123',
+        deployment_url: 'https://failed-build.vercel.app',
+        live_url: null,
+        status: 'ERROR',
+        error_message: 'Syntax error during storefront build',
+      });
+
+      const res = await fetch(`${baseUrl}/api/stores/${user2StoreId}/deployment-status`, {
+        headers: authHeadersUser2,
+      });
+
+      if (res.status !== 200) throw new Error(`Expected 200, got ${res.status}`);
+      const data = (await res.json()) as any;
+      if (data.state !== 'ERROR') {
+        throw new Error(`Expected state ERROR, got ${data.state}`);
+      }
+      if (data.statusMessage !== 'Deployment failed') {
+        throw new Error(`Expected statusMessage 'Deployment failed', got '${data.statusMessage}'`);
+      }
+      if (!data.errorMessage || !data.errorMessage.includes('Syntax error')) {
+        throw new Error(`Expected errorMessage with failure details, got '${data.errorMessage}'`);
       }
     });
   } finally {

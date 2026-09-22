@@ -107,6 +107,17 @@ export interface OrderRecord {
   updated_at?: string;
 }
 
+export type VercelDeploymentState = 'QUEUED' | 'BUILDING' | 'READY' | 'ERROR' | 'CANCELED';
+
+export const DEPLOYMENT_STATE_MESSAGES: Record<VercelDeploymentState | 'NOT_DEPLOYED', string> = {
+  QUEUED: 'Deployment queued',
+  BUILDING: 'Building your store',
+  READY: 'Deployment successful',
+  ERROR: 'Deployment failed',
+  CANCELED: 'Deployment canceled',
+  NOT_DEPLOYED: 'No deployments found for this store',
+};
+
 export interface DeploymentRecord {
   id: string;
   store_id: string;
@@ -114,19 +125,24 @@ export interface DeploymentRecord {
   vercel_deployment_id: string;
   deployment_url: string;
   live_url?: string | null;
-  status: 'BUILDING' | 'READY' | 'ERROR' | 'CANCELED' | string;
+  status: VercelDeploymentState | string;
+  error_message?: string | null;
   created_at?: string;
   updated_at?: string;
 }
 
 export interface DeploymentStatusDTO {
   success: boolean;
-  deploymentId: string;
-  status: 'building' | 'ready' | 'error' | 'canceled' | 'not_deployed' | string;
+  deploymentId: string | null;
+  status: VercelDeploymentState | 'NOT_DEPLOYED' | 'live' | string;
+  state: VercelDeploymentState | 'NOT_DEPLOYED';
+  statusMessage: string;
   liveUrl: string | null;
   deploymentUrl?: string | null;
+  errorMessage?: string | null;
   projectId?: string | null;
   createdAt?: string;
+  updatedAt?: string;
   isMock?: boolean;
 }
 
