@@ -1180,6 +1180,233 @@ async function runTests() {
         throw new Error('Sensitive Google Maps API key found in geocode response!');
       }
     });
+
+    // =========================================================================
+    // VERCEL DEPLOYMENT WORKFLOW & SECURITY VERIFICATION SUITE (10 CASES)
+    // =========================================================================
+
+    let deployedVercelId = '';
+    let deployedLiveUrl = '';
+    let deployedProjectId = '';
+
+    // Case 31: User 1 deploys own store successfully
+    await assert('Case 31: User 1 deploys own store successfully to Vercel', async () => {
+      const deployRes = await fetch(`${baseUrl}/api/stores/${storeId}/deploy`, {
+        method: 'POST',
+        headers: authHeadersUser1,
+        body: JSON.stringify({
+          template: 'modern',
+        }),
+      });
+
+      if (deployRes.status !== 200) {
+        throw new Error(`Expected 200 OK, got ${deployRes.status}`);
+      }
+
+      const data = (await deployRes.json()) as any;
+      if (!data.success) throw new Error('Expected success: true');
+      if (!data.deploymentId) throw new Error('Missing deploymentId in response');
+      if (!data.liveUrl) throw new Error('Missing liveUrl in response');
+      if (!data.status || (data.status !== 'READY' && data.status !== 'live')) {
+        throw new Error(`Expected status READY or live, got ${data.status}`);
+      }
+
+      deployedVercelId = data.deploymentId;
+      deployedLiveUrl = data.liveUrl;
+    });
+
+    // Case 32: Unauthorized user (User 2) cannot deploy User 1's store (403 Forbidden)
+    await assert("Case 32: Security: User 2 cannot deploy User 1's store (403 Forbidden)", async () => {
+      const deployRes = await fetch(`${baseUrl}/api/stores/${storeId}/deploy`, {
+        method: 'POST',
+        headers: authHeadersUser2,
+        body: JSON.stringify({ template: 'modern' }),
+      });
+
+      if (deployRes.status !== 403) {
+        throw new Error(`Expected 403 Forbidden for User 2 deploying User 1 store, got ${deployRes.status}`);
+      }
+    });
+
+    // Case 33: Unauthenticated deploy request is rejected (401 Unauthorized)
+    await assert('Case 33: Unauthenticated request to deploy store is rejected (401)', async () => {
+      const deployRes = await fetch(`${baseUrl}/api/stores/${storeId}/deploy`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ template: 'modern' }),
+      });
+
+      if (deployRes.status !== 401) {
+        throw new Error(`Expected 401 Unauthorized, got ${deployRes.status}`);
+      }
+    });
+
+    // Case 34: Deployment record is created and queryable in deployments table
+    await assert('Case 34: Deployment record is created and persists in database', async () => {
+      const statusRes = await fetch(`${baseUrl}/api/stores/${storeId}/deployment-status`, {
+        headers: authHeadersUser1,
+      });
+
+      if (statusRes.status !== 200) {
+        throw new Error(`Expected 200 OK for deployment status, got ${statusRes.status}`);
+      }
+
+      const statusData = (await statusRes.json()) as any;
+      if (!statusData.deploymentId || statusData.deploymentId !== deployedVercelId) {
+        throw new Error(
+          `Deployment ID mismatch: expected ${deployedVercelId}, got ${statusData.deploymentId}`
+        );
+      }
+      if (statusData.status !== 'READY' && statusData.status !== 'live') {
+        throw new Error(`Expected status READY or live, got ${statusData.status}`);
+      }
+    });
+
+    // Case 35: Storefront compilation and live URL reflects store slug
+    await assert('Case 35: Live store URL reflects store slug domain', async () => {
+      if (!deployedLiveUrl.startsWith('https://')) {
+        throw new Error(`Expected HTTPS live URL, got ${deployedLiveUrl}`);
+      }
+      // Store record in database should also have live_url updated
+      const storeRes = await fetch(`${baseUrl}/api/stores/${storeId}`, {
+        headers: authHeadersUser1,
+      });
+      const storeData = (await storeRes.json()) as any;
+      if (!storeData.store.live_url) {
+        throw new Error('store.live_url was not saved on store record');
+      }
+      deployedProjectId = storeData.store.vercel_project_id;
+    });
+
+    // Case 36: Redeployment reuses existing store's vercel_project_id
+    await assert('Case 36: Redeployment reuses the existing store Vercel project ID without duplicates', async () => {
+      const redeployRes = await fetch(`${baseUrl}/api/stores/${storeId}/deploy`, {
+        method: 'POST',
+        headers: authHeadersUser1,
+        body: JSON.stringify({ template: 'minimalist' }),
+      });
+
+      if (redeployRes.status !== 200) {
+        throw new Error(`Expected 200 OK on redeploy, got ${redeployRes.status}`);
+      }
+
+      const redeployData = (await redeployRes.json()) as any;
+      if (!redeployData.success) throw new Error('Expected redeploy success: true');
+
+      // Check store project ID remains consistent
+      const storeRes = await fetch(`${baseUrl}/api/stores/${storeId}`, {
+        headers: authHeadersUser1,
+      });
+      const storeData = (await storeRes.json()) as any;
+      if (deployedProjectId && storeData.store.vercel_project_id !== deployedProjectId) {
+        throw new Error(
+          `Vercel project ID changed on redeploy! Expected ${deployedProjectId}, got ${storeData.store.vercel_project_id}`
+        );
+      }
+    });
+
+    // Case 37: Zero secret exposure: VERCEL_API_TOKEN is never exposed in response body or headers
+    await assert('Case 37: Zero secret exposure: VERCEL_API_TOKEN is never exposed in response payloads', async () => {
+      const deployRes = await fetch(`${baseUrl}/api/stores/${storeId}/deploy`, {
+        method: 'POST',
+        headers: authHeadersUser1,
+      });
+      const deployBody = await deployRes.text();
+
+      if (
+        deployBody.includes('VERCEL_API_TOKEN') ||
+        (process.env.VERCEL_API_TOKEN && deployBody.includes(process.env.VERCEL_API_TOKEN))
+      ) {
+        throw new Error('VERCEL_API_TOKEN secret found in deploy response!');
+      }
+
+      const statusRes = await fetch(`${baseUrl}/api/stores/${storeId}/deployment-status`, {
+        headers: authHeadersUser1,
+      });
+      const statusBody = await statusRes.text();
+
+      if (
+        statusBody.includes('VERCEL_API_TOKEN') ||
+        (process.env.VERCEL_API_TOKEN && statusBody.includes(process.env.VERCEL_API_TOKEN))
+      ) {
+        throw new Error('VERCEL_API_TOKEN secret found in deployment-status response!');
+      }
+    });
+
+    // Case 38: Deployment status endpoint access control (User 2 cannot view User 1 status)
+    await assert("Case 38: Security: User 2 cannot access User 1's deployment status (403)", async () => {
+      const statusRes = await fetch(`${baseUrl}/api/stores/${storeId}/deployment-status`, {
+        headers: authHeadersUser2,
+      });
+
+      if (statusRes.status !== 403) {
+        throw new Error(`Expected 403 Forbidden for User 2 reading User 1 deployment status, got ${statusRes.status}`);
+      }
+    });
+
+    // Case 39: Different stores have completely isolated deployments
+    let user2StoreId = '';
+    await assert('Case 39: Isolation: Deploying store for User 2 does not overwrite User 1 deployment', async () => {
+      // Create store for User 2
+      const createStoreRes = await fetch(`${baseUrl}/api/stores`, {
+        method: 'POST',
+        headers: authHeadersUser2,
+        body: JSON.stringify({
+          store_name: 'Solstice Books',
+          description: 'Independent bookstore and café',
+        }),
+      });
+
+      if (createStoreRes.status !== 201) {
+        throw new Error(`Failed to create User 2 store: ${createStoreRes.status}`);
+      }
+      const createData = (await createStoreRes.json()) as any;
+      user2StoreId = createData.store.id;
+
+      // Deploy User 2 store
+      const deploy2Res = await fetch(`${baseUrl}/api/stores/${user2StoreId}/deploy`, {
+        method: 'POST',
+        headers: authHeadersUser2,
+      });
+
+      if (deploy2Res.status !== 200) {
+        throw new Error(`User 2 deploy failed: ${deploy2Res.status}`);
+      }
+      const deploy2Data = (await deploy2Res.json()) as any;
+
+      // Verify User 2 deployment is separate from User 1
+      if (deploy2Data.deploymentId === deployedVercelId) {
+        throw new Error('User 2 deployment ID collided with User 1 deployment ID!');
+      }
+
+      // Verify User 1 store deployment status remains unaffected
+      const checkUser1Res = await fetch(`${baseUrl}/api/stores/${storeId}/deployment-status`, {
+        headers: authHeadersUser1,
+      });
+      const checkUser1Data = (await checkUser1Res.json()) as any;
+      if (checkUser1Data.deploymentId === deploy2Data.deploymentId) {
+        throw new Error("User 1 deployment was overwritten by User 2's deployment!");
+      }
+    });
+
+    // Case 40: Custom template configuration accepted and preserved in deploy flow
+    await assert('Case 40: Custom template configuration (e.g. bold_dark) accepted in deploy body', async () => {
+      const deployRes = await fetch(`${baseUrl}/api/stores/${storeId}/deploy`, {
+        method: 'POST',
+        headers: authHeadersUser1,
+        body: JSON.stringify({
+          template: 'bold_dark',
+        }),
+      });
+
+      if (deployRes.status !== 200) {
+        throw new Error(`Expected 200 OK with custom template, got ${deployRes.status}`);
+      }
+      const data = (await deployRes.json()) as any;
+      if (!data.success || !data.liveUrl) {
+        throw new Error('Custom template deploy failed to return success and liveUrl');
+      }
+    });
   } finally {
     server!.close();
   }

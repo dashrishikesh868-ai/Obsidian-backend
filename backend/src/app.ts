@@ -12,7 +12,7 @@ import storeRoutes from './routes/store.routes.js';
 import productRoutes from './routes/product.routes.js';
 import orderRoutes from './routes/order.routes.js';
 import templateRoutes from './routes/template.routes.js';
-import deployRoutes from './routes/deploy.routes.js';
+import { deployRoutes, deploymentStatusRoutes } from './routes/deploy.routes.js';
 import publicRoutes from './routes/public.routes.js';
 import docsRoutes from './routes/docs.routes.js';
 import accountRoutes from './routes/account.routes.js';
@@ -153,7 +153,7 @@ export function createApp(): Express {
   app.use('/api/stores/:id/products', productRoutes);
   app.use('/api/stores/:id/orders', orderRoutes);
   app.use('/api/stores/:id/deploy', deployRoutes);
-  app.use('/api/stores/:id/deployment-status', deployRoutes);
+  app.use('/api/stores/:id/deployment-status', deploymentStatusRoutes);
   app.use('/api/stores', storeRoutes);
   app.use('/api/templates', templateRoutes);
   app.use('/api/public', publicRoutes);

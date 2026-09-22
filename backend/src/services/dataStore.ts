@@ -1271,16 +1271,21 @@ export const dataStore = {
   async createDeployment(
     deployment: Omit<DeploymentRecord, 'id' | 'created_at'>
   ): Promise<DeploymentRecord> {
+    const payload = {
+      ...deployment,
+      updated_at: new Date().toISOString(),
+    };
+
     if (isLiveSupabaseConfigured()) {
       const client = getSupabaseClient();
-      const { data, error } = await client.from('deployments').insert(deployment).select().single();
+      const { data, error } = await client.from('deployments').insert(payload).select().single();
       if (error) throw new Error(`Failed to save deployment: ${error.message}`);
       return data as DeploymentRecord;
     }
 
     if (useTestMemory()) {
       const newDep: DeploymentRecord = {
-        ...deployment,
+        ...payload,
         id: randomUUID(),
         created_at: new Date().toISOString(),
       };
@@ -1289,6 +1294,72 @@ export const dataStore = {
     }
 
     throw new Error('Database unavailable');
+  },
+
+  async updateDeployment(
+    deploymentId: string,
+    updates: Partial<DeploymentRecord>
+  ): Promise<DeploymentRecord | null> {
+    const safeUpdates: any = { ...updates, updated_at: new Date().toISOString() };
+
+    if (isLiveSupabaseConfigured()) {
+      const client = getSupabaseClient();
+      const { data, error } = await client
+        .from('deployments')
+        .update(safeUpdates)
+        .eq('id', deploymentId)
+        .select()
+        .maybeSingle();
+      if (error) throw new Error(`Failed to update deployment: ${error.message}`);
+      return (data as DeploymentRecord) || null;
+    }
+
+    if (useTestMemory()) {
+      const existing = testMemDeployments.get(deploymentId);
+      if (!existing) return null;
+      const updated: DeploymentRecord = {
+        ...existing,
+        ...safeUpdates,
+      };
+      testMemDeployments.set(deploymentId, updated);
+      return updated;
+    }
+
+    return null;
+  },
+
+  async updateDeploymentByVercelId(
+    vercelDeploymentId: string,
+    updates: Partial<DeploymentRecord>
+  ): Promise<DeploymentRecord | null> {
+    const safeUpdates: any = { ...updates, updated_at: new Date().toISOString() };
+
+    if (isLiveSupabaseConfigured()) {
+      const client = getSupabaseClient();
+      const { data, error } = await client
+        .from('deployments')
+        .update(safeUpdates)
+        .eq('vercel_deployment_id', vercelDeploymentId)
+        .select()
+        .maybeSingle();
+      if (error) throw new Error(`Failed to update deployment by Vercel ID: ${error.message}`);
+      return (data as DeploymentRecord) || null;
+    }
+
+    if (useTestMemory()) {
+      for (const [id, dep] of testMemDeployments.entries()) {
+        if (dep.vercel_deployment_id === vercelDeploymentId) {
+          const updated: DeploymentRecord = {
+            ...dep,
+            ...safeUpdates,
+          };
+          testMemDeployments.set(id, updated);
+          return updated;
+        }
+      }
+    }
+
+    return null;
   },
 
   async getLatestDeployment(storeId: string): Promise<DeploymentRecord | null> {

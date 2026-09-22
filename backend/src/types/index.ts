@@ -45,6 +45,7 @@ export interface StoreRecord {
   selected_template_id: string;
   live_url?: string | null;
   vercel_project_id?: string | null;
+  is_deployed?: boolean;
   is_default?: boolean;
   created_at?: string;
   updated_at?: string;
@@ -109,10 +110,24 @@ export interface OrderRecord {
 export interface DeploymentRecord {
   id: string;
   store_id: string;
+  vercel_project_id?: string | null;
   vercel_deployment_id: string;
   deployment_url: string;
-  status: 'BUILDING' | 'READY' | 'ERROR';
+  live_url?: string | null;
+  status: 'BUILDING' | 'READY' | 'ERROR' | 'CANCELED' | string;
   created_at?: string;
+  updated_at?: string;
+}
+
+export interface DeploymentStatusDTO {
+  success: boolean;
+  deploymentId: string;
+  status: 'building' | 'ready' | 'error' | 'canceled' | 'not_deployed' | string;
+  liveUrl: string | null;
+  deploymentUrl?: string | null;
+  projectId?: string | null;
+  createdAt?: string;
+  isMock?: boolean;
 }
 
 export interface StoreTemplate {

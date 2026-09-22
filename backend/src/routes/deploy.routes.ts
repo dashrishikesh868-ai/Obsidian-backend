@@ -7,13 +7,15 @@ import { dataStore } from '../services/dataStore.js';
 import { generatorService } from '../services/generatorService.js';
 import { vercelService } from '../services/vercelService.js';
 
-const router = Router({ mergeParams: true });
+export const deployRoutes = Router({ mergeParams: true });
+export const deploymentStatusRoutes = Router({ mergeParams: true });
 
 /**
  * POST /api/stores/:id/deploy
- * Compiles storefront & deploys to Vercel
+ * Compiles storefront & deploys to Vercel via backend REST API orchestration.
+ * Automatically reuses existing Vercel project ID and polls for readiness.
  */
-router.post(
+deployRoutes.post(
   '/',
   requireAuth,
   verifyStoreOwnership,
@@ -23,31 +25,39 @@ router.post(
       const store = req.validatedStore!;
       const products = await dataStore.getProductsByStoreId(store.id);
 
-      // Compile storefront in-memory
+      // 1. Compile actual storefront files in-memory
       const generatedFiles = generatorService.compileStorefront(store, products);
 
-      // Deploy through Vercel REST API orchestration
+      // 2. Deploy through Vercel REST API orchestration (reuses store.vercel_project_id)
       const result = await vercelService.deployStore(store, generatedFiles);
 
-      // Save deployment record in database
+      // 3. Save deployment record in database
       const deploymentRecord = await dataStore.createDeployment({
         store_id: store.id,
+        vercel_project_id: result.projectId || store.vercel_project_id || null,
         vercel_deployment_id: result.deploymentId,
         deployment_url: result.url,
+        live_url: result.status === 'READY' ? result.url : null,
         status: result.status,
       });
 
-      // Update store live_url and vercel_project_id
+      // 4. Update store live_url and vercel_project_id
       const updatedStore = await dataStore.updateStore(store.id, {
-        live_url: result.url,
+        live_url: result.status === 'READY' ? result.url : store.live_url || result.url,
         vercel_project_id: result.projectId || store.vercel_project_id,
+        is_deployed: result.status === 'READY',
       });
+
+      const normalizedStatus = result.status === 'READY' ? 'live' : result.status.toLowerCase();
 
       res.status(200).json({
+        success: true,
         message: 'Store deployed successfully',
-        liveUrl: result.url,
         deploymentId: result.deploymentId,
-        status: result.status,
+        status: normalizedStatus,
+        liveUrl: result.status === 'READY' ? result.url : null,
+        deploymentUrl: result.url,
+        isMock: result.isMock ?? false,
         deployment: deploymentRecord,
         store: updatedStore,
       });
@@ -59,9 +69,9 @@ router.post(
 
 /**
  * GET /api/stores/:id/deployment-status
- * Checks deployment progress and history
+ * Checks latest deployment progress and history from database and Vercel.
  */
-router.get(
+deploymentStatusRoutes.get(
   '/',
   requireAuth,
   verifyStoreOwnership,
@@ -72,30 +82,54 @@ router.get(
 
       if (!latest) {
         res.status(200).json({
-          status: 'NOT_DEPLOYED',
+          success: true,
+          status: 'not_deployed',
           message: 'No deployments found for this store',
+          deploymentId: null,
           liveUrl: store.live_url || null,
+          deploymentUrl: null,
         });
         return;
       }
 
       // Check current status if still marked as building
       let currentStatus = latest.status;
+      let liveUrl = latest.live_url || store.live_url || null;
+
       if (latest.status === 'BUILDING') {
         try {
           const liveCheck = await vercelService.getDeploymentStatus(latest.vercel_deployment_id);
           currentStatus = liveCheck.status;
+          if (currentStatus === 'READY') {
+            liveUrl = liveCheck.url || latest.deployment_url;
+            await dataStore.updateDeploymentByVercelId(latest.vercel_deployment_id, {
+              status: 'READY',
+              live_url: liveUrl,
+            });
+            await dataStore.updateStore(store.id, {
+              live_url: liveUrl,
+              is_deployed: true,
+            });
+          } else if (currentStatus === 'ERROR' || currentStatus === 'CANCELED') {
+            await dataStore.updateDeploymentByVercelId(latest.vercel_deployment_id, {
+              status: currentStatus,
+            });
+          }
         } catch {
-          // Keep current status if check fails
+          // Keep current status if external check fails
         }
       }
 
+      const normalizedStatus = currentStatus === 'READY' ? 'live' : currentStatus.toLowerCase();
+
       res.status(200).json({
+        success: true,
         deploymentId: latest.vercel_deployment_id,
-        status: currentStatus,
+        status: normalizedStatus,
         deploymentUrl: latest.deployment_url,
-        liveUrl: store.live_url,
+        liveUrl,
         createdAt: latest.created_at,
+        updatedAt: latest.updated_at,
       });
     } catch (err) {
       next(err);
@@ -103,4 +137,4 @@ router.get(
   }
 );
 
-export default router;
+export default deployRoutes;
