@@ -149,6 +149,8 @@ ALTER TABLE public.stores ADD COLUMN IF NOT EXISTS place_id TEXT;
 ALTER TABLE public.stores ADD COLUMN IF NOT EXISTS formatted_address TEXT;
 ALTER TABLE public.stores ADD COLUMN IF NOT EXISTS maps_url TEXT;
 ALTER TABLE public.stores ADD COLUMN IF NOT EXISTS location_source TEXT DEFAULT 'manual';
+ALTER TABLE public.stores ADD COLUMN IF NOT EXISTS selected_template_id TEXT DEFAULT 'obsidian-classic';
+ALTER TABLE public.stores ADD COLUMN IF NOT EXISTS selected_template TEXT DEFAULT 'default';
 
 -- Safe migration of existing store rows to owner_id without duplicate key collision
 DO $$

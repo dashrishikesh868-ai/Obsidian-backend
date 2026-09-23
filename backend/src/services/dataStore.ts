@@ -21,6 +21,81 @@ function useTestMemory(): boolean {
   return process.env.NODE_ENV === 'test' && !isLiveSupabaseConfigured();
 }
 
+/**
+ * Automatically handles schema cache / missing column errors from Supabase/PostgREST.
+ * If PostgREST reports that a column doesn't exist in the database schema, this helper
+ * dynamically strips that column from the payload and retries the insert.
+ */
+async function resilientSupabaseInsert(
+  client: any,
+  table: string,
+  initialPayload: Record<string, any>
+): Promise<{ data: any; error: any }> {
+  const payload = { ...initialPayload };
+  let res = await client.from(table).insert(payload).select().single();
+  let attempts = 0;
+
+  while (res.error && attempts < 10) {
+    attempts++;
+    const errMsg = res.error.message || '';
+    const match = errMsg.match(/(?:Could not find the '([^']+)' column|column "([^"]+)" of relation)/i);
+    const missingCol = match ? (match[1] || match[2]) : null;
+
+    if (missingCol && missingCol in payload) {
+      delete payload[missingCol];
+      res = await client.from(table).insert(payload).select().single();
+    } else if (errMsg.includes('owner_id') && 'owner_id' in payload) {
+      delete payload.owner_id;
+      res = await client.from(table).insert(payload).select().single();
+    } else {
+      break;
+    }
+  }
+
+  return res;
+}
+
+/**
+ * Automatically handles schema cache / missing column errors from Supabase/PostgREST on update.
+ */
+async function resilientSupabaseUpdate(
+  client: any,
+  table: string,
+  id: string | number,
+  initialUpdates: Record<string, any>,
+  idColumn: string = 'id'
+): Promise<{ data: any; error: any }> {
+  const updates = { ...initialUpdates };
+  let res = await client
+    .from(table)
+    .update(updates)
+    .eq(idColumn, id)
+    .select()
+    .single();
+  let attempts = 0;
+
+  while (res.error && attempts < 10) {
+    attempts++;
+    const errMsg = res.error.message || '';
+    const match = errMsg.match(/(?:Could not find the '([^']+)' column|column "([^"]+)" of relation)/i);
+    const missingCol = match ? (match[1] || match[2]) : null;
+
+    if (missingCol && missingCol in updates) {
+      delete updates[missingCol];
+      res = await client
+        .from(table)
+        .update(updates)
+        .eq(idColumn, id)
+        .select()
+        .single();
+    } else {
+      break;
+    }
+  }
+
+  return res;
+}
+
 export const dataStore = {
   // --------------------------------------------------------------------------
   // USER / PROFILE OPERATIONS
@@ -429,11 +504,9 @@ export const dataStore = {
         user_id: effectiveUserId,
         name: storeName,
         store_name: storeName,
-        shop_name: storeName,
         owner_name: storeOwner,
         slug: store.slug,
         business_type: store.business_type || 'clothing',
-        location: storeAddress,
         address: storeAddress,
         address_method: store.address_method || 'manual',
         latitude: store.latitude ?? null,
@@ -451,20 +524,12 @@ export const dataStore = {
         phone: storePhone,
         social_links: store.social_links || {},
         selected_template_id: store.selected_template_id || 'obsidian-classic',
-        selected_template: store.selected_template_id || 'obsidian-classic',
         live_url: store.live_url || null,
         vercel_project_id: store.vercel_project_id || null,
         is_default: store.is_default ?? true,
       };
 
-      let { data, error } = await client.from('stores').insert(payload).select().single();
-      if (error && error.message?.includes('owner_id')) {
-        // Fallback if column owner_id not in Supabase yet
-        delete payload.owner_id;
-        const res = await client.from('stores').insert(payload).select().single();
-        data = res.data;
-        error = res.error;
-      }
+      const { data, error } = await resilientSupabaseInsert(client, 'stores', payload);
 
       if (error) {
         throw new Error(`Supabase store creation failed: ${error.message}`);
@@ -509,14 +574,12 @@ export const dataStore = {
         const val = updates.name || updates.store_name;
         safeUpdates.name = val;
         safeUpdates.store_name = val;
-        safeUpdates.shop_name = val;
       }
       if (updates.business_type !== undefined) safeUpdates.business_type = updates.business_type;
       if (updates.custom_business_type !== undefined) safeUpdates.custom_business_type = updates.custom_business_type;
       if (updates.custom_options !== undefined) safeUpdates.custom_options = updates.custom_options;
       if (updates.address !== undefined) {
         safeUpdates.address = updates.address;
-        safeUpdates.location = updates.address;
       }
       if (updates.address_method !== undefined) safeUpdates.address_method = updates.address_method;
       if (updates.currency !== undefined) safeUpdates.currency = updates.currency;
@@ -532,7 +595,6 @@ export const dataStore = {
       if (updates.social_links !== undefined) safeUpdates.social_links = updates.social_links;
       if (updates.selected_template_id !== undefined) {
         safeUpdates.selected_template_id = updates.selected_template_id;
-        safeUpdates.selected_template = updates.selected_template_id;
       }
       if (updates.live_url !== undefined) safeUpdates.live_url = updates.live_url;
       if (updates.vercel_project_id !== undefined) safeUpdates.vercel_project_id = updates.vercel_project_id;
@@ -548,12 +610,7 @@ export const dataStore = {
       if (updates.is_default !== undefined) safeUpdates.is_default = updates.is_default;
       safeUpdates.updated_at = new Date().toISOString();
 
-      const { data, error } = await client
-        .from('stores')
-        .update(safeUpdates)
-        .eq('id', storeId)
-        .select()
-        .single();
+      const { data, error } = await resilientSupabaseUpdate(client, 'stores', storeId, safeUpdates);
 
       if (error) {
         throw new Error(`Failed to update store: ${error.message}`);
@@ -817,7 +874,7 @@ export const dataStore = {
         status: product.status || 'active',
       };
 
-      const { data, error } = await client.from('products').insert(payload).select().single();
+      const { data, error } = await resilientSupabaseInsert(client, 'products', payload);
       if (error) {
         throw new Error(`Failed to create product in PostgreSQL: ${error.message}`);
       }
@@ -859,12 +916,7 @@ export const dataStore = {
       if (updates.client_id !== undefined) safeUpdates.client_id = updates.client_id;
       safeUpdates.updated_at = new Date().toISOString();
 
-      const { data, error } = await client
-        .from('products')
-        .update(safeUpdates)
-        .eq('id', rawId)
-        .select()
-        .single();
+      const { data, error } = await resilientSupabaseUpdate(client, 'products', rawId, safeUpdates);
 
       if (error) {
         throw new Error(`Failed to update product: ${error.message}`);
@@ -1031,7 +1083,7 @@ export const dataStore = {
         order_date: order.order_date || order.date || new Date().toISOString(),
       };
 
-      const { data, error } = await client.from('orders').insert(payload).select().single();
+      const { data, error } = await resilientSupabaseInsert(client, 'orders', payload);
       if (error) {
         throw new Error(`Failed to create order in PostgreSQL: ${error.message}`);
       }
