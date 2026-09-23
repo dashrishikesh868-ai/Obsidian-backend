@@ -13,7 +13,10 @@ router.get('/state', requireAuth, async (req: AuthenticatedRequest, res: Respons
   try {
     const user = req.currentUser!;
     const state = await syncService.getDashboardState(user);
-    res.status(200).json(state);
+    res.status(200).json({
+      success: true,
+      ...state,
+    });
   } catch (err) {
     next(err);
   }

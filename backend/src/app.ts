@@ -128,7 +128,7 @@ export function createApp(): Express {
 
     res.status(200).json({
       status: 'ok',
-      service: 'obsidian-backend',
+      service: 'obsidian-fastapi',
       database: dbStatus,
       timestamp: new Date().toISOString(),
       environment: env.NODE_ENV,

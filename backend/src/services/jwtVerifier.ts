@@ -64,6 +64,17 @@ export function sanitizeToken(rawToken: unknown): string {
     }
   }
 
+  const lower = token.toLowerCase();
+  if (
+    !token ||
+    lower === 'undefined' ||
+    lower === 'null' ||
+    lower === '[object object]' ||
+    lower.startsWith('{')
+  ) {
+    return '';
+  }
+
   return token;
 }
 
@@ -144,8 +155,30 @@ class SupabaseJwtVerifier {
       throw new Error('Authentication token is required');
     }
 
+    // Reject accidental API keys / secrets passed as Bearer token
+    if (
+      (env.SUPABASE_ANON_KEY && token === env.SUPABASE_ANON_KEY) ||
+      (env.SUPABASE_PUBLISHABLE_KEY && token === env.SUPABASE_PUBLISHABLE_KEY) ||
+      (env.SUPABASE_SERVICE_ROLE_KEY && token === env.SUPABASE_SERVICE_ROLE_KEY) ||
+      (env.VERCEL_API_TOKEN && token === env.VERCEL_API_TOKEN)
+    ) {
+      throw new Error('Invalid authentication token: API key provided instead of user access token');
+    }
+
+    // A valid JWT must have 3 dot-separated base64 segments
+    const parts = token.split('.');
+    if (parts.length !== 3) {
+      throw new Error('Invalid JWT: unable to parse token structure');
+    }
+
     // Decode header and payload without verifying yet (for kid/alg inspection)
-    const unverified = jwt.decode(token, { complete: true });
+    let unverified: any;
+    try {
+      unverified = jwt.decode(token, { complete: true });
+    } catch {
+      throw new Error('Invalid JWT: unable to parse token structure');
+    }
+
     if (!unverified || typeof unverified !== 'object' || !unverified.header) {
       throw new Error('Invalid JWT: unable to parse token structure');
     }

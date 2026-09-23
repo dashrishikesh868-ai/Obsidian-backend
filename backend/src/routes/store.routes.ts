@@ -176,18 +176,24 @@ async function resolveUpdatedLocation(
  */
 router.get('/me', requireAuth, async (req: AuthenticatedRequest, res, next) => {
   try {
-    const stores = await dataStore.getStoresByUserId(req.currentUser!.id);
+    const userId = req.currentUser!.id;
+    const stores = await dataStore.getStoresByUserId(userId);
     let defaultStore: any = null;
     if (stores.length === 0) {
-      defaultStore = await dataStore.getOrCreateDefaultStoreForUser(req.currentUser!.id, {
+      defaultStore = await dataStore.getOrCreateDefaultStoreForUser(userId, {
         name: req.currentUser!.full_name ? `${req.currentUser!.full_name}'s Store` : 'My Obsidian Store',
         contact_email: req.currentUser!.email,
       });
       stores.push(defaultStore);
+    } else {
+      defaultStore = stores.find((s) => s.is_default) || stores[0];
     }
+    const formattedDefault = toFrontendStore(defaultStore);
     res.status(200).json({
-      stores,
-      defaultStore: defaultStore || stores.find((s) => s.is_default) || stores[0],
+      stores: stores.map(toFrontendStore),
+      store: formattedDefault,
+      defaultStore: formattedDefault,
+      formattedStore: formattedDefault,
     });
   } catch (err) {
     next(err);
