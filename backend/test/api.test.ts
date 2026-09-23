@@ -1985,6 +1985,59 @@ async function runTests() {
       const depData = (await depRes.json()) as any;
       if (!depData.deploymentId) throw new Error('Deployment ID missing on Device 2');
     });
+
+    // Case 63: Swagger & OpenAPI specification accuracy and accessibility
+    await assert('Case 63: Swagger & OpenAPI specification completeness and schema fidelity', async () => {
+      // 1. JSON spec endpoint
+      const specRes = await fetch(`${baseUrl}/api/docs/swagger.json`);
+      if (specRes.status !== 200) throw new Error(`Expected 200 for swagger.json, got ${specRes.status}`);
+      const spec = (await specRes.json()) as any;
+
+      if (spec.openapi !== '3.0.3') throw new Error(`Expected OpenAPI 3.0.3, got ${spec.openapi}`);
+      if (!spec.paths['/']) throw new Error('Missing root / path in Swagger spec');
+      if (!spec.paths['/health']) throw new Error('Missing /health path in Swagger spec');
+
+      // 2. Health response schema
+      const healthSchema = spec.components?.schemas?.HealthResponse;
+      if (!healthSchema?.properties?.database) {
+        throw new Error('HealthResponse schema missing database field in Swagger spec');
+      }
+
+      // 3. Product query parameters include status
+      const getProductsOp = spec.paths['/api/stores/{id}/products']?.get;
+      const hasStatusQuery = getProductsOp?.parameters?.some((p: any) => p.name === 'status' && p.in === 'query');
+      if (!hasStatusQuery) {
+        throw new Error('Missing status query parameter in /api/stores/{id}/products Swagger spec');
+      }
+
+      // 4. Upload multipart properties include productId
+      const uploadOp = spec.paths['/api/stores/{id}/upload']?.post;
+      const uploadProps = uploadOp?.requestBody?.content?.['multipart/form-data']?.schema?.properties;
+      if (!uploadProps?.productId) {
+        throw new Error('Missing productId property in /api/stores/{id}/upload Swagger spec');
+      }
+
+      // 5. Location update properties include locationSource
+      const locationOp = spec.paths['/api/stores/{id}/location']?.patch;
+      const locationProps = locationOp?.requestBody?.content?.['application/json']?.schema?.properties;
+      if (!locationProps?.locationSource) {
+        throw new Error('Missing locationSource property in /api/stores/{id}/location Swagger spec');
+      }
+
+      // 6. Analytics schema has uniqueCustomers
+      const analyticsSchema = spec.components?.schemas?.Analytics;
+      if (!analyticsSchema?.properties?.uniqueCustomers) {
+        throw new Error('Missing uniqueCustomers in Analytics schema in Swagger spec');
+      }
+
+      // 7. Interactive Swagger UI endpoint responds with HTML
+      const uiRes = await fetch(`${baseUrl}/api/docs`);
+      if (uiRes.status !== 200) throw new Error(`Expected 200 for /api/docs UI, got ${uiRes.status}`);
+      const uiHtml = await uiRes.text();
+      if (!uiHtml.includes('SwaggerUIBundle')) {
+        throw new Error('Expected Swagger UI HTML page with SwaggerUIBundle');
+      }
+    });
   } finally {
     server!.close();
   }

@@ -69,10 +69,20 @@ export const swaggerSpec = {
       HealthResponse: {
         type: 'object',
         properties: {
-          status: { type: 'string', example: 'healthy' },
+          status: { type: 'string', example: 'ok' },
           service: { type: 'string', example: 'obsidian-backend' },
+          database: { type: 'string', enum: ['connected', 'disconnected', 'error'], example: 'connected' },
           timestamp: { type: 'string', format: 'date-time' },
           environment: { type: 'string', example: 'development' },
+        },
+      },
+      RootServiceResponse: {
+        type: 'object',
+        properties: {
+          name: { type: 'string', example: 'OBSIDIAN Storefront Backend Service' },
+          version: { type: 'string', example: '1.0.0' },
+          documentation: { type: 'string', example: '/api/docs' },
+          health: { type: 'string', example: '/health' },
         },
       },
       Template: {
@@ -102,26 +112,75 @@ export const swaggerSpec = {
         properties: {
           id: { type: 'string', format: 'uuid', example: '301cb1dc-25fe-4fc5-a916-f81dcd701d11' },
           user_id: { type: 'string', example: 'user_001' },
+          userId: { type: 'string', example: 'user_001' },
+          owner_id: { type: 'string', nullable: true },
+          ownerId: { type: 'string', nullable: true },
           name: { type: 'string', example: 'Apex Studio Goods' },
+          store_name: { type: 'string', example: 'Apex Studio Goods' },
+          shopName: { type: 'string', example: 'Apex Studio Goods' },
           slug: { type: 'string', example: 'apex-studio-goods' },
           business_type: { type: 'string', example: 'Apparel & Accessories' },
+          businessType: { type: 'string', example: 'Apparel & Accessories' },
           custom_business_type: { type: 'string', nullable: true },
+          customBusinessType: { type: 'string', nullable: true },
+          custom_options: { type: 'array', items: { type: 'string' } },
+          customOptions: { type: 'array', items: { type: 'string' } },
           description: { type: 'string', example: 'Curated architectural luxury apparel.' },
           currency: { type: 'string', example: '₹' },
+          storeCurrency: { type: 'string', example: '₹' },
           logo_url: { type: 'string', nullable: true },
+          logoUrl: { type: 'string', nullable: true },
           banner_url: { type: 'string', nullable: true },
+          bannerUrl: { type: 'string', nullable: true },
           contact_email: { type: 'string', example: 'hello@apexstudio.com' },
+          contactEmail: { type: 'string', example: 'hello@apexstudio.com' },
           contact_phone: { type: 'string', example: '+1 555 0192' },
+          contactPhone: { type: 'string', example: '+1 555 0192' },
+          phone: { type: 'string', example: '+1 555 0192' },
           address: { type: 'string', example: '742 Evergreen Terrace' },
+          shopAddress: { type: 'string', example: '742 Evergreen Terrace' },
           address_method: { type: 'string', example: 'manual' },
+          addressMethod: { type: 'string', example: 'manual' },
           latitude: { type: 'number', nullable: true, example: 12.9716 },
           longitude: { type: 'number', nullable: true, example: 77.5946 },
           place_id: { type: 'string', nullable: true },
+          placeId: { type: 'string', nullable: true },
           formatted_address: { type: 'string', nullable: true },
+          formattedAddress: { type: 'string', nullable: true },
           maps_url: { type: 'string', nullable: true },
+          mapsUrl: { type: 'string', nullable: true },
+          location_source: { type: 'string', nullable: true, example: 'google_maps' },
+          locationSource: { type: 'string', nullable: true, example: 'google_maps' },
+          social_links: {
+            type: 'object',
+            properties: {
+              instagram: { type: 'string' },
+              facebook: { type: 'string' },
+              twitter: { type: 'string' },
+              whatsapp: { type: 'string' },
+            },
+          },
+          socialLinks: {
+            type: 'object',
+            properties: {
+              instagram: { type: 'string' },
+              facebook: { type: 'string' },
+              twitter: { type: 'string' },
+              whatsapp: { type: 'string' },
+            },
+          },
           selected_template_id: { type: 'string', example: 'obsidian-classic' },
+          selectedTemplateId: { type: 'string', example: 'obsidian-classic' },
+          live_url: { type: 'string', nullable: true, example: 'https://apex-studio.vercel.app' },
+          liveUrl: { type: 'string', nullable: true, example: 'https://apex-studio.vercel.app' },
+          vercel_project_id: { type: 'string', nullable: true },
+          vercelProjectId: { type: 'string', nullable: true },
+          is_deployed: { type: 'boolean', example: false },
+          isDefault: { type: 'boolean', example: true },
           created_at: { type: 'string', format: 'date-time' },
+          createdAt: { type: 'string', format: 'date-time' },
           updated_at: { type: 'string', format: 'date-time' },
+          updatedAt: { type: 'string', format: 'date-time' },
         },
       },
       Product: {
@@ -134,11 +193,31 @@ export const swaggerSpec = {
           category: { type: 'string', example: 'Apparel' },
           price: { type: 'number', example: 450 },
           discountPrice: { type: 'number', nullable: true, example: 380 },
+          discount_price: { type: 'number', nullable: true, example: 380 },
           stock: { type: 'integer', example: 15 },
           emoji: { type: 'string', example: '🧥' },
           image: { type: 'string', nullable: true },
+          image_url: { type: 'string', nullable: true },
           description: { type: 'string', example: 'Heavyweight wool-blend minimalist trench.' },
           status: { type: 'string', enum: ['active', 'draft', 'archived'], example: 'active' },
+          createdAt: { type: 'string', format: 'date-time' },
+          updatedAt: { type: 'string', format: 'date-time' },
+        },
+      },
+      OrderItem: {
+        type: 'object',
+        properties: {
+          id: { type: 'integer', example: 101 },
+          productId: { type: 'integer', example: 101 },
+          product_id: { type: 'string' },
+          name: { type: 'string', example: 'Monolith Overcoat' },
+          productName: { type: 'string', example: 'Monolith Overcoat' },
+          quantity: { type: 'integer', default: 1 },
+          qty: { type: 'integer', default: 1 },
+          price: { type: 'number', example: 450 },
+          unitPrice: { type: 'number', example: 450 },
+          emoji: { type: 'string', example: '🧥' },
+          image: { type: 'string', nullable: true },
         },
       },
       Order: {
@@ -148,12 +227,57 @@ export const swaggerSpec = {
           backendId: { type: 'string', format: 'uuid' },
           storeId: { type: 'string', format: 'uuid' },
           customerName: { type: 'string', example: 'Alex Mercer' },
+          customer_name: { type: 'string', example: 'Alex Mercer' },
+          customerEmail: { type: 'string', nullable: true, example: 'alex@example.com' },
+          customer_email: { type: 'string', nullable: true, example: 'alex@example.com' },
+          customerPhone: { type: 'string', nullable: true, example: '+1 555 0192' },
+          customer_phone: { type: 'string', nullable: true, example: '+1 555 0192' },
+          phone: { type: 'string', nullable: true, example: '+1 555 0192' },
+          customerAddress: { type: 'string', nullable: true, example: '742 Evergreen Terrace' },
+          customer_address: { type: 'string', nullable: true, example: '742 Evergreen Terrace' },
+          address: { type: 'string', nullable: true, example: '742 Evergreen Terrace' },
+          paymentMethod: { type: 'string', nullable: true, example: 'card' },
+          payment_method: { type: 'string', nullable: true, example: 'card' },
           productName: { type: 'string', example: 'Monolith Overcoat (x1)' },
+          product_name: { type: 'string', example: 'Monolith Overcoat (x1)' },
           productId: { type: 'integer', nullable: true, example: 101 },
+          product_id: { type: 'string', nullable: true },
           quantity: { type: 'integer', example: 1 },
           totalPrice: { type: 'number', example: 450 },
+          total_price: { type: 'number', example: 450 },
+          totalAmount: { type: 'number', example: 450 },
+          total_amount: { type: 'number', example: 450 },
+          items: {
+            type: 'array',
+            items: { $ref: '#/components/schemas/OrderItem' },
+          },
+          order_items: {
+            type: 'array',
+            items: { $ref: '#/components/schemas/OrderItem' },
+          },
           status: { type: 'string', enum: ['pending', 'processing', 'completed', 'cancelled'], example: 'processing' },
           date: { type: 'string', example: 'Sep 21, 2026' },
+          order_date: { type: 'string', example: '2026-09-21T10:00:00.000Z' },
+        },
+      },
+      Analytics: {
+        type: 'object',
+        properties: {
+          totalSales: { type: 'number', example: 4500.5 },
+          totalOrders: { type: 'integer', example: 12 },
+          uniqueCustomers: { type: 'integer', example: 8 },
+          totalProducts: { type: 'integer', example: 25 },
+          totalStock: { type: 'integer', example: 180 },
+          lowStockCount: { type: 'integer', example: 3 },
+          chart: {
+            type: 'object',
+            properties: {
+              labels: { type: 'array', items: { type: 'string' }, example: ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'] },
+              values: { type: 'array', items: { type: 'number' }, example: [120, 450, 300, 800, 0, 950, 450] },
+            },
+          },
+          timeframe: { type: 'string', enum: ['daily', 'weekly', 'monthly', 'yearly'], example: 'monthly' },
+          lastUpdated: { type: 'string', format: 'date-time' },
         },
       },
       DashboardState: {
@@ -172,20 +296,40 @@ export const swaggerSpec = {
           store: { $ref: '#/components/schemas/Store' },
           products: { type: 'array', items: { $ref: '#/components/schemas/Product' } },
           orders: { type: 'array', items: { $ref: '#/components/schemas/Order' } },
-          analytics: {
-            type: 'object',
-            properties: {
-              totalSales: { type: 'number' },
-              totalOrders: { type: 'integer' },
-              activeCustomers: { type: 'integer' },
-              conversionRate: { type: 'number' },
-            },
-          },
+          analytics: { $ref: '#/components/schemas/Analytics' },
+        },
+      },
+      DeploymentStatus: {
+        type: 'object',
+        properties: {
+          success: { type: 'boolean', example: true },
+          status: { type: 'string', example: 'live' },
+          state: { type: 'string', enum: ['QUEUED', 'BUILDING', 'READY', 'ERROR', 'CANCELED', 'NOT_DEPLOYED'], example: 'READY' },
+          statusMessage: { type: 'string', example: 'Deployment successful' },
+          message: { type: 'string', example: 'Store deployed successfully' },
+          deploymentId: { type: 'string', nullable: true, example: 'dpl_123' },
+          liveUrl: { type: 'string', nullable: true, example: 'https://apex-studio.vercel.app' },
+          deploymentUrl: { type: 'string', nullable: true, example: 'https://apex-studio.vercel.app' },
+          errorMessage: { type: 'string', nullable: true },
+          isMock: { type: 'boolean', example: false },
+          createdAt: { type: 'string', format: 'date-time' },
         },
       },
     },
   },
   paths: {
+    '/': {
+      get: {
+        tags: ['System'],
+        summary: 'Service overview and discovery metadata',
+        responses: {
+          200: {
+            description: 'Backend service metadata and endpoint links',
+            content: { 'application/json': { schema: { $ref: '#/components/schemas/RootServiceResponse' } } },
+          },
+        },
+      },
+    },
     '/health': {
       get: {
         tags: ['System'],
@@ -354,7 +498,21 @@ export const swaggerSpec = {
           },
         },
         responses: {
-          200: { description: 'Dashboard state synchronized successfully' },
+          200: {
+            description: 'Dashboard state synchronized successfully',
+            content: {
+              'application/json': {
+                schema: {
+                  type: 'object',
+                  properties: {
+                    success: { type: 'boolean', example: true },
+                    message: { type: 'string', example: 'Dashboard state synchronized successfully' },
+                    state: { $ref: '#/components/schemas/DashboardState' },
+                  },
+                },
+              },
+            },
+          },
         },
       },
     },
@@ -379,7 +537,21 @@ export const swaggerSpec = {
           },
         },
         responses: {
-          200: { description: 'Local storage data migrated successfully' },
+          200: {
+            description: 'Local storage data migrated successfully',
+            content: {
+              'application/json': {
+                schema: {
+                  type: 'object',
+                  properties: {
+                    success: { type: 'boolean', example: true },
+                    message: { type: 'string', example: 'Local storage data imported successfully into Supabase' },
+                    state: { $ref: '#/components/schemas/DashboardState' },
+                  },
+                },
+              },
+            },
+          },
         },
       },
     },
@@ -441,6 +613,7 @@ export const swaggerSpec = {
                   type: 'object',
                   properties: {
                     stores: { type: 'array', items: { $ref: '#/components/schemas/Store' } },
+                    defaultStore: { $ref: '#/components/schemas/Store' },
                   },
                 },
               },
@@ -464,17 +637,46 @@ export const swaggerSpec = {
                 required: ['name', 'business_type'],
                 properties: {
                   name: { type: 'string', example: 'Apex Studio' },
-                  business_type: { type: 'string', example: 'Apparel' },
+                  store_name: { type: 'string', example: 'Apex Studio' },
+                  business_type: { type: 'string', example: 'clothing' },
+                  custom_business_type: { type: 'string', nullable: true },
+                  custom_options: { type: 'array', items: { type: 'string' } },
                   description: { type: 'string', example: 'Modern clothing monument.' },
                   currency: { type: 'string', default: '₹' },
+                  address: { type: 'string', example: '742 Evergreen Terrace' },
+                  address_method: { type: 'string', default: 'manual' },
+                  latitude: { type: 'number', nullable: true },
+                  longitude: { type: 'number', nullable: true },
+                  place_id: { type: 'string', nullable: true },
+                  formatted_address: { type: 'string', nullable: true },
+                  maps_url: { type: 'string', nullable: true },
+                  location_source: { type: 'string', example: 'google_maps' },
+                  contact_email: { type: 'string', example: 'hello@apexstudio.com' },
+                  contact_phone: { type: 'string', example: '+1 555 0192' },
                   selected_template_id: { type: 'string', default: 'obsidian-classic' },
+                  is_default: { type: 'boolean', default: true },
                 },
               },
             },
           },
         },
         responses: {
-          201: { description: 'Store created successfully' },
+          201: {
+            description: 'Store created successfully',
+            content: {
+              'application/json': {
+                schema: {
+                  type: 'object',
+                  properties: {
+                    message: { type: 'string', example: 'Store created successfully' },
+                    store: { $ref: '#/components/schemas/Store' },
+                    formattedStore: { $ref: '#/components/schemas/Store' },
+                    rawStore: { type: 'object' },
+                  },
+                },
+              },
+            },
+          },
           400: { description: 'Validation error' },
           401: { description: 'Unauthorized' },
         },
@@ -487,7 +689,20 @@ export const swaggerSpec = {
         security: [{ BearerAuth: [] }, { MockUserHeaders: [] }],
         parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'string' } }],
         responses: {
-          200: { description: 'Store details' },
+          200: {
+            description: 'Store details',
+            content: {
+              'application/json': {
+                schema: {
+                  type: 'object',
+                  properties: {
+                    store: { $ref: '#/components/schemas/Store' },
+                    formattedStore: { $ref: '#/components/schemas/Store' },
+                  },
+                },
+              },
+            },
+          },
           403: { description: 'Forbidden' },
           404: { description: 'Store not found' },
         },
@@ -504,18 +719,47 @@ export const swaggerSpec = {
                 type: 'object',
                 properties: {
                   name: { type: 'string' },
+                  store_name: { type: 'string' },
                   business_type: { type: 'string' },
+                  custom_business_type: { type: 'string', nullable: true },
+                  custom_options: { type: 'array', items: { type: 'string' } },
                   description: { type: 'string' },
                   currency: { type: 'string' },
+                  logo_url: { type: 'string' },
+                  banner_url: { type: 'string' },
+                  contact_email: { type: 'string' },
+                  contact_phone: { type: 'string' },
                   address: { type: 'string' },
+                  address_method: { type: 'string' },
+                  latitude: { type: 'number', nullable: true },
+                  longitude: { type: 'number', nullable: true },
+                  place_id: { type: 'string', nullable: true },
+                  formatted_address: { type: 'string', nullable: true },
+                  maps_url: { type: 'string', nullable: true },
+                  location_source: { type: 'string' },
                   selected_template_id: { type: 'string' },
+                  is_default: { type: 'boolean' },
                 },
               },
             },
           },
         },
         responses: {
-          200: { description: 'Store updated' },
+          200: {
+            description: 'Store updated',
+            content: {
+              'application/json': {
+                schema: {
+                  type: 'object',
+                  properties: {
+                    message: { type: 'string' },
+                    store: { $ref: '#/components/schemas/Store' },
+                    formattedStore: { $ref: '#/components/schemas/Store' },
+                  },
+                },
+              },
+            },
+          },
           403: { description: 'Forbidden' },
         },
       },
@@ -531,18 +775,47 @@ export const swaggerSpec = {
                 type: 'object',
                 properties: {
                   name: { type: 'string' },
+                  store_name: { type: 'string' },
                   business_type: { type: 'string' },
+                  custom_business_type: { type: 'string', nullable: true },
+                  custom_options: { type: 'array', items: { type: 'string' } },
                   description: { type: 'string' },
                   currency: { type: 'string' },
+                  logo_url: { type: 'string' },
+                  banner_url: { type: 'string' },
+                  contact_email: { type: 'string' },
+                  contact_phone: { type: 'string' },
                   address: { type: 'string' },
+                  address_method: { type: 'string' },
+                  latitude: { type: 'number', nullable: true },
+                  longitude: { type: 'number', nullable: true },
+                  place_id: { type: 'string', nullable: true },
+                  formatted_address: { type: 'string', nullable: true },
+                  maps_url: { type: 'string', nullable: true },
+                  location_source: { type: 'string' },
                   selected_template_id: { type: 'string' },
+                  is_default: { type: 'boolean' },
                 },
               },
             },
           },
         },
         responses: {
-          200: { description: 'Store updated' },
+          200: {
+            description: 'Store updated',
+            content: {
+              'application/json': {
+                schema: {
+                  type: 'object',
+                  properties: {
+                    message: { type: 'string' },
+                    store: { $ref: '#/components/schemas/Store' },
+                    formattedStore: { $ref: '#/components/schemas/Store' },
+                  },
+                },
+              },
+            },
+          },
           403: { description: 'Forbidden' },
         },
       },
@@ -552,7 +825,21 @@ export const swaggerSpec = {
         security: [{ BearerAuth: [] }, { MockUserHeaders: [] }],
         parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'string' } }],
         responses: {
-          200: { description: 'Store deleted successfully' },
+          200: {
+            description: 'Store deleted successfully',
+            content: {
+              'application/json': {
+                schema: {
+                  type: 'object',
+                  properties: {
+                    success: { type: 'boolean', example: true },
+                    message: { type: 'string', example: 'Store deleted successfully' },
+                    deletedStoreId: { type: 'string' },
+                  },
+                },
+              },
+            },
+          },
           403: { description: 'Forbidden' },
           404: { description: 'Store not found' },
         },
@@ -577,13 +864,39 @@ export const swaggerSpec = {
                   formattedAddress: { type: 'string' },
                   placeId: { type: 'string' },
                   mapsUrl: { type: 'string' },
+                  locationSource: { type: 'string', enum: ['manual', 'google_maps', 'google_places'], default: 'google_maps' },
                 },
               },
             },
           },
         },
         responses: {
-          200: { description: 'Store location updated' },
+          200: {
+            description: 'Store location updated',
+            content: {
+              'application/json': {
+                schema: {
+                  type: 'object',
+                  properties: {
+                    success: { type: 'boolean', example: true },
+                    message: { type: 'string', example: 'Store location updated successfully' },
+                    location: {
+                      type: 'object',
+                      properties: {
+                        latitude: { type: 'number' },
+                        longitude: { type: 'number' },
+                        placeId: { type: 'string', nullable: true },
+                        formattedAddress: { type: 'string', nullable: true },
+                        mapsUrl: { type: 'string', nullable: true },
+                        locationSource: { type: 'string', nullable: true },
+                      },
+                    },
+                    store: { $ref: '#/components/schemas/Store' },
+                  },
+                },
+              },
+            },
+          },
         },
       },
     },
@@ -599,17 +912,34 @@ export const swaggerSpec = {
             'multipart/form-data': {
               schema: {
                 type: 'object',
-                required: ['file'],
+                required: ['file', 'category'],
                 properties: {
                   file: { type: 'string', format: 'binary' },
                   category: { type: 'string', enum: ['logo', 'banner', 'product'], default: 'product' },
+                  productId: { type: 'string', description: 'Product ID or numeric client ID when category is product' },
                 },
               },
             },
           },
         },
         responses: {
-          200: { description: 'Asset uploaded successfully' },
+          200: {
+            description: 'Asset uploaded successfully',
+            content: {
+              'application/json': {
+                schema: {
+                  type: 'object',
+                  properties: {
+                    success: { type: 'boolean', example: true },
+                    message: { type: 'string', example: 'Asset uploaded successfully' },
+                    category: { type: 'string', example: 'logo' },
+                    url: { type: 'string', example: 'https://xyz.supabase.co/storage/v1/object/public/store-assets/stores/uuid/logo/abc.png' },
+                    path: { type: 'string' },
+                  },
+                },
+              },
+            },
+          },
         },
       },
     },
@@ -632,7 +962,22 @@ export const swaggerSpec = {
           },
         },
         responses: {
-          200: { description: 'Template selected' },
+          200: {
+            description: 'Template selected',
+            content: {
+              'application/json': {
+                schema: {
+                  type: 'object',
+                  properties: {
+                    message: { type: 'string', example: 'Template updated successfully' },
+                    store: { $ref: '#/components/schemas/Store' },
+                    formattedStore: { $ref: '#/components/schemas/Store' },
+                    template: { $ref: '#/components/schemas/Template' },
+                  },
+                },
+              },
+            },
+          },
         },
       },
     },
@@ -645,6 +990,7 @@ export const swaggerSpec = {
           { name: 'id', in: 'path', required: true, schema: { type: 'string' } },
           { name: 'search', in: 'query', schema: { type: 'string' } },
           { name: 'category', in: 'query', schema: { type: 'string' } },
+          { name: 'status', in: 'query', schema: { type: 'string', enum: ['active', 'draft', 'archived'] } },
         ],
         responses: {
           200: {
@@ -655,6 +1001,7 @@ export const swaggerSpec = {
                   type: 'object',
                   properties: {
                     products: { type: 'array', items: { $ref: '#/components/schemas/Product' } },
+                    rawProducts: { type: 'array', items: { type: 'object' } },
                   },
                 },
               },
@@ -676,14 +1023,17 @@ export const swaggerSpec = {
                 required: ['name', 'price'],
                 properties: {
                   id: { type: 'integer', example: 101 },
+                  clientId: { type: 'integer', example: 101 },
                   name: { type: 'string', example: 'Obsidian Ring' },
                   category: { type: 'string', example: 'Jewelry' },
                   price: { type: 'number', example: 120 },
                   discountPrice: { type: 'number', example: 99 },
+                  discount_price: { type: 'number', example: 99 },
                   stock: { type: 'integer', default: 10 },
                   emoji: { type: 'string', default: '💍' },
                   description: { type: 'string', example: 'Matte black titanium band.' },
                   image: { type: 'string', nullable: true },
+                  image_url: { type: 'string', nullable: true },
                   status: { type: 'string', enum: ['active', 'draft', 'archived'], default: 'active' },
                 },
               },
@@ -691,7 +1041,21 @@ export const swaggerSpec = {
           },
         },
         responses: {
-          201: { description: 'Product created' },
+          201: {
+            description: 'Product created',
+            content: {
+              'application/json': {
+                schema: {
+                  type: 'object',
+                  properties: {
+                    message: { type: 'string', example: 'Product created successfully' },
+                    product: { $ref: '#/components/schemas/Product' },
+                    rawProduct: { type: 'object' },
+                  },
+                },
+              },
+            },
+          },
           403: { description: 'Forbidden' },
         },
       },
@@ -701,7 +1065,21 @@ export const swaggerSpec = {
         security: [{ BearerAuth: [] }, { MockUserHeaders: [] }],
         parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'string' } }],
         responses: {
-          200: { description: 'All products cleared' },
+          200: {
+            description: 'All products cleared',
+            content: {
+              'application/json': {
+                schema: {
+                  type: 'object',
+                  properties: {
+                    success: { type: 'boolean', example: true },
+                    message: { type: 'string', example: 'Successfully cleared 5 products from store' },
+                    clearedCount: { type: 'integer', example: 5 },
+                  },
+                },
+              },
+            },
+          },
         },
       },
     },
@@ -723,6 +1101,7 @@ export const swaggerSpec = {
                   type: 'object',
                   properties: {
                     product: { $ref: '#/components/schemas/Product' },
+                    rawProduct: { type: 'object' },
                   },
                 },
               },
@@ -749,19 +1128,35 @@ export const swaggerSpec = {
                   name: { type: 'string' },
                   price: { type: 'number' },
                   discountPrice: { type: 'number', nullable: true },
+                  discount_price: { type: 'number', nullable: true },
                   stock: { type: 'integer' },
                   emoji: { type: 'string' },
                   category: { type: 'string' },
                   description: { type: 'string' },
                   image: { type: 'string' },
-                  status: { type: 'string' },
+                  image_url: { type: 'string' },
+                  status: { type: 'string', enum: ['active', 'draft', 'archived'] },
                 },
               },
             },
           },
         },
         responses: {
-          200: { description: 'Product updated' },
+          200: {
+            description: 'Product updated',
+            content: {
+              'application/json': {
+                schema: {
+                  type: 'object',
+                  properties: {
+                    message: { type: 'string', example: 'Product updated successfully' },
+                    product: { $ref: '#/components/schemas/Product' },
+                    rawProduct: { type: 'object' },
+                  },
+                },
+              },
+            },
+          },
           404: { description: 'Product not found' },
         },
       },
@@ -774,7 +1169,20 @@ export const swaggerSpec = {
           { name: 'productId', in: 'path', required: true, schema: { type: 'string' } },
         ],
         responses: {
-          200: { description: 'Product deleted successfully' },
+          200: {
+            description: 'Product deleted successfully',
+            content: {
+              'application/json': {
+                schema: {
+                  type: 'object',
+                  properties: {
+                    message: { type: 'string', example: 'Product deleted successfully' },
+                    deletedId: { type: 'string', example: '101' },
+                  },
+                },
+              },
+            },
+          },
         },
       },
     },
@@ -801,7 +1209,20 @@ export const swaggerSpec = {
           },
         },
         responses: {
-          200: { description: 'Stock updated' },
+          200: {
+            description: 'Stock updated',
+            content: {
+              'application/json': {
+                schema: {
+                  type: 'object',
+                  properties: {
+                    message: { type: 'string', example: 'Stock updated successfully' },
+                    product: { $ref: '#/components/schemas/Product' },
+                  },
+                },
+              },
+            },
+          },
         },
       },
     },
@@ -820,6 +1241,7 @@ export const swaggerSpec = {
                   type: 'object',
                   properties: {
                     orders: { type: 'array', items: { $ref: '#/components/schemas/Order' } },
+                    rawOrders: { type: 'array', items: { type: 'object' } },
                   },
                 },
               },
@@ -841,34 +1263,59 @@ export const swaggerSpec = {
                 properties: {
                   id: { type: 'integer', example: 17290123 },
                   customerName: { type: 'string', example: 'Jane Doe' },
+                  customer_name: { type: 'string', example: 'Jane Doe' },
+                  customerEmail: { type: 'string', format: 'email', example: 'jane@example.com' },
+                  customer_email: { type: 'string', format: 'email', example: 'jane@example.com' },
                   customerPhone: { type: 'string', example: '+91 98765 43210' },
+                  customer_phone: { type: 'string', example: '+91 98765 43210' },
+                  phone: { type: 'string', example: '+91 98765 43210' },
                   customerAddress: { type: 'string', example: '42 Regent St, London' },
+                  customer_address: { type: 'string', example: '42 Regent St, London' },
+                  address: { type: 'string', example: '42 Regent St, London' },
                   paymentMethod: { type: 'string', example: 'card' },
+                  payment_method: { type: 'string', example: 'card' },
                   items: {
                     type: 'array',
-                    items: {
-                      type: 'object',
-                      properties: {
-                        productId: { type: 'integer', example: 101 },
-                        productName: { type: 'string', example: 'Monolith Overcoat' },
-                        quantity: { type: 'integer', default: 1 },
-                        price: { type: 'number', example: 450 },
-                      },
-                    },
+                    items: { $ref: '#/components/schemas/OrderItem' },
+                  },
+                  order_items: {
+                    type: 'array',
+                    items: { $ref: '#/components/schemas/OrderItem' },
                   },
                   productName: { type: 'string', example: 'Monolith Overcoat (x1)' },
+                  product_name: { type: 'string', example: 'Monolith Overcoat (x1)' },
                   productId: { type: 'integer', example: 101 },
+                  product_id: { type: 'string', example: '101' },
                   quantity: { type: 'integer', default: 1 },
                   totalPrice: { type: 'number', example: 450 },
+                  total_price: { type: 'number', example: 450 },
                   totalAmount: { type: 'number', example: 450 },
-                  status: { type: 'string', enum: ['pending', 'processing', 'completed', 'cancelled'], default: 'processing' },
+                  total_amount: { type: 'number', example: 450 },
+                  status: { type: 'string', enum: ['pending', 'processing', 'completed', 'cancelled'], default: 'pending' },
+                  date: { type: 'string' },
+                  order_date: { type: 'string' },
                 },
               },
             },
           },
         },
         responses: {
-          201: { description: 'Order placed successfully' },
+          201: {
+            description: 'Order placed successfully',
+            content: {
+              'application/json': {
+                schema: {
+                  type: 'object',
+                  properties: {
+                    message: { type: 'string', example: 'Order created successfully' },
+                    order: { $ref: '#/components/schemas/Order' },
+                    rawOrder: { type: 'object' },
+                    remainingStock: { type: 'integer', example: 9 },
+                  },
+                },
+              },
+            },
+          },
           400: { description: 'Insufficient stock or invalid input' },
         },
       },
@@ -878,7 +1325,21 @@ export const swaggerSpec = {
         security: [{ BearerAuth: [] }, { MockUserHeaders: [] }],
         parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'string' } }],
         responses: {
-          200: { description: 'All orders cleared' },
+          200: {
+            description: 'All orders cleared',
+            content: {
+              'application/json': {
+                schema: {
+                  type: 'object',
+                  properties: {
+                    success: { type: 'boolean', example: true },
+                    message: { type: 'string', example: 'Successfully cleared 12 orders from store' },
+                    clearedCount: { type: 'integer', example: 12 },
+                  },
+                },
+              },
+            },
+          },
         },
       },
     },
@@ -892,7 +1353,19 @@ export const swaggerSpec = {
           { name: 'orderId', in: 'path', required: true, schema: { type: 'string' } },
         ],
         responses: {
-          200: { description: 'Single order details' },
+          200: {
+            description: 'Single order details',
+            content: {
+              'application/json': {
+                schema: {
+                  type: 'object',
+                  properties: {
+                    order: { $ref: '#/components/schemas/Order' },
+                  },
+                },
+              },
+            },
+          },
           404: { description: 'Order not found' },
         },
       },
@@ -905,7 +1378,20 @@ export const swaggerSpec = {
           { name: 'orderId', in: 'path', required: true, schema: { type: 'string' } },
         ],
         responses: {
-          200: { description: 'Order deleted successfully' },
+          200: {
+            description: 'Order deleted successfully',
+            content: {
+              'application/json': {
+                schema: {
+                  type: 'object',
+                  properties: {
+                    message: { type: 'string', example: 'Order deleted successfully' },
+                    deletedId: { type: 'string', example: '17290123' },
+                  },
+                },
+              },
+            },
+          },
         },
       },
     },
@@ -933,7 +1419,20 @@ export const swaggerSpec = {
           },
         },
         responses: {
-          200: { description: 'Order status updated' },
+          200: {
+            description: 'Order status updated',
+            content: {
+              'application/json': {
+                schema: {
+                  type: 'object',
+                  properties: {
+                    message: { type: 'string', example: 'Order status updated successfully' },
+                    order: { $ref: '#/components/schemas/Order' },
+                  },
+                },
+              },
+            },
+          },
         },
       },
     },
@@ -947,7 +1446,35 @@ export const swaggerSpec = {
           { name: 'timeframe', in: 'query', schema: { type: 'string', enum: ['daily', 'weekly', 'monthly', 'yearly'], default: 'monthly' } },
         ],
         responses: {
-          200: { description: 'Calculated analytics telemetry' },
+          200: {
+            description: 'Calculated analytics telemetry',
+            content: {
+              'application/json': {
+                schema: {
+                  type: 'object',
+                  properties: {
+                    success: { type: 'boolean', example: true },
+                    analytics: { $ref: '#/components/schemas/Analytics' },
+                    totalSales: { type: 'number' },
+                    totalOrders: { type: 'integer' },
+                    uniqueCustomers: { type: 'integer' },
+                    totalProducts: { type: 'integer' },
+                    totalStock: { type: 'integer' },
+                    lowStockCount: { type: 'integer' },
+                    chart: {
+                      type: 'object',
+                      properties: {
+                        labels: { type: 'array', items: { type: 'string' } },
+                        values: { type: 'array', items: { type: 'number' } },
+                      },
+                    },
+                    timeframe: { type: 'string' },
+                    lastUpdated: { type: 'string', format: 'date-time' },
+                  },
+                },
+              },
+            },
+          },
         },
       },
     },
@@ -958,7 +1485,9 @@ export const swaggerSpec = {
         security: [{ BearerAuth: [] }, { MockUserHeaders: [] }],
         parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'string' } }],
         responses: {
-          200: { description: 'SSE event stream opened' },
+          200: {
+            description: 'SSE event stream opened (Content-Type: text/event-stream)',
+          },
         },
       },
     },
@@ -970,15 +1499,24 @@ export const swaggerSpec = {
         parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'string' } }],
         responses: {
           200: {
-            description: 'Deployment initiated',
+            description: 'Deployment initiated successfully',
             content: {
               'application/json': {
                 schema: {
                   type: 'object',
                   properties: {
+                    success: { type: 'boolean', example: true },
+                    message: { type: 'string', example: 'Store deployed successfully' },
                     deploymentId: { type: 'string', example: 'dpl_123' },
-                    url: { type: 'string', example: 'https://apex-studio.vercel.app' },
-                    status: { type: 'string', example: 'READY' },
+                    status: { type: 'string', example: 'live' },
+                    state: { type: 'string', example: 'READY' },
+                    statusMessage: { type: 'string', example: 'Deployment successful' },
+                    liveUrl: { type: 'string', nullable: true, example: 'https://apex-studio.vercel.app' },
+                    deploymentUrl: { type: 'string', example: 'https://apex-studio.vercel.app' },
+                    errorMessage: { type: 'string', nullable: true },
+                    isMock: { type: 'boolean', example: false },
+                    deployment: { type: 'object' },
+                    store: { $ref: '#/components/schemas/Store' },
                   },
                 },
               },
@@ -994,7 +1532,14 @@ export const swaggerSpec = {
         security: [{ BearerAuth: [] }, { MockUserHeaders: [] }],
         parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'string' } }],
         responses: {
-          200: { description: 'Current deployment status' },
+          200: {
+            description: 'Current deployment status',
+            content: {
+              'application/json': {
+                schema: { $ref: '#/components/schemas/DeploymentStatus' },
+              },
+            },
+          },
         },
       },
     },
@@ -1006,6 +1551,19 @@ export const swaggerSpec = {
         responses: {
           200: {
             description: 'Complete store, products, and theme information for rendering',
+            content: {
+              'application/json': {
+                schema: {
+                  type: 'object',
+                  properties: {
+                    store: { $ref: '#/components/schemas/Store' },
+                    template: { $ref: '#/components/schemas/Template' },
+                    products: { type: 'array', items: { $ref: '#/components/schemas/Product' } },
+                    rawProducts: { type: 'array', items: { type: 'object' } },
+                  },
+                },
+              },
+            },
           },
           404: { description: 'Storefront not found' },
         },
