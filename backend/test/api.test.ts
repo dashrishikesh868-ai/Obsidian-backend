@@ -2038,6 +2038,91 @@ async function runTests() {
         throw new Error('Expected Swagger UI HTML page with SwaggerUIBundle');
       }
     });
+
+    // ------------------------------------------------------------------------
+    // TASK 10 VERIFICATION: TEST A - TEST F
+    // ------------------------------------------------------------------------
+    // TEST A: Supabase login -> access token obtained -> backend accepts token -> store data loads
+    await assert('TEST A: Supabase token login accepts token and loads user store data', async () => {
+      const loginRes = await fetch(`${baseUrl}/api/auth/login`, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${user1Token}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({}),
+      });
+      if (loginRes.status !== 200) throw new Error(`Expected 200, got ${loginRes.status}`);
+      const loginData = (await loginRes.json()) as any;
+      if (loginData.user.id !== user1Id) throw new Error(`User ID mismatch: ${loginData.user.id}`);
+
+      // Store data loads with this token
+      const stateRes = await fetch(`${baseUrl}/api/account/state`, { headers: authHeadersUser1 });
+      if (stateRes.status !== 200) throw new Error(`Expected 200 for state, got ${stateRes.status}`);
+      const stateData = (await stateRes.json()) as any;
+      if (stateData.store.id !== defaultStoreId) throw new Error('Store ID mismatch');
+    });
+
+    // TEST B: Cross-device login with the same account retrieves the exact same store, products, and orders
+    await assert('TEST B: Cross-device login with same account retrieves identical store and products', async () => {
+      const freshDeviceBToken = jwt.sign(
+        { sub: user1Id, email: user1Email, user_metadata: { full_name: 'Hrishikesh Owner' } },
+        jwtSecret,
+        { expiresIn: '1d' }
+      );
+      const res = await fetch(`${baseUrl}/api/account/state`, {
+        headers: { Authorization: `Bearer ${freshDeviceBToken}`, Accept: 'application/json' },
+      });
+      if (res.status !== 200) throw new Error(`Expected 200, got ${res.status}`);
+      const data = (await res.json()) as any;
+      if (data.user.id !== user1Id) throw new Error('User ID mismatch on Device B');
+      if (data.store.id !== defaultStoreId) throw new Error('Store ID mismatch on Device B');
+      if (!Array.isArray(data.products) || data.products.length === 0) throw new Error('Products missing on Device B');
+    });
+
+    // TEST C: Login with a different Google account must NOT see the first user's private store or products
+    await assert("TEST C: Different user account cannot access User 1's private store or orders (403)", async () => {
+      const accessRes = await fetch(`${baseUrl}/api/stores/${defaultStoreId}`, { headers: authHeadersUser2 });
+      if (accessRes.status !== 403) throw new Error(`Expected 403 Forbidden, got ${accessRes.status}`);
+
+      const orderRes = await fetch(`${baseUrl}/api/stores/${defaultStoreId}/orders`, { headers: authHeadersUser2 });
+      if (orderRes.status !== 403) throw new Error(`Expected 403 Forbidden, got ${orderRes.status}`);
+    });
+
+    // TEST D: Call backend without Authorization header -> 401 Unauthorized
+    await assert('TEST D: Call protected endpoint without Authorization header rejected with 401', async () => {
+      const res = await fetch(`${baseUrl}/api/account/state`);
+      if (res.status !== 401) throw new Error(`Expected 401 Unauthorized, got ${res.status}`);
+    });
+
+    // TEST E: Call backend with invalid/expired token -> 401 Unauthorized
+    await assert('TEST E: Call backend with invalid/expired token rejected with 401', async () => {
+      const res = await fetch(`${baseUrl}/api/account/state`, {
+        headers: { Authorization: 'Bearer invalid.or.expired.jwt.token' },
+      });
+      if (res.status !== 401) throw new Error(`Expected 401 Unauthorized, got ${res.status}`);
+
+      const loginRes = await fetch(`${baseUrl}/api/auth/login`, {
+        method: 'POST',
+        headers: { Authorization: 'Bearer invalid.or.expired.jwt.token' },
+      });
+      if (loginRes.status !== 401) throw new Error(`Expected 401 Unauthorized on /login, got ${loginRes.status}`);
+    });
+
+    // TEST F: Call backend with valid Supabase access token -> 200 successful response
+    await assert('TEST F: Call backend with valid Supabase access token returns 200', async () => {
+      const res = await fetch(`${baseUrl}/api/auth/login`, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${user1Token}`,
+          'Content-Type': 'application/json',
+        },
+      });
+      if (res.status !== 200) throw new Error(`Expected 200, got ${res.status}`);
+      const data = (await res.json()) as any;
+      if (!data.token) throw new Error('Expected access token in response');
+      if (data.user.id !== user1Id) throw new Error('Expected matching user ID');
+    });
   } finally {
     server!.close();
   }

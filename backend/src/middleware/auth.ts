@@ -83,6 +83,15 @@ export const requireAuth = async (
           }
         }
       }
+
+      // If Bearer token was provided but failed cryptographic verification, reject immediately with 401
+      if (!authUser) {
+        res.status(401).json({
+          error: 'Unauthorized',
+          message: 'Invalid or expired Supabase authentication token.',
+        });
+        return;
+      }
     }
 
     // If valid Supabase JWT was verified, synchronize profile and continue
