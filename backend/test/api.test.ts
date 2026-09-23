@@ -2123,6 +2123,45 @@ async function runTests() {
       if (!data.token) throw new Error('Expected access token in response');
       if (data.user.id !== user1Id) throw new Error('Expected matching user ID');
     });
+
+    // TEST G: Asymmetric ES256 Supabase JWT Verification
+    await assert('TEST G: Asymmetric ES256 Supabase JWT with kid verifies successfully', async () => {
+      const crypto = await import('crypto');
+      const { privateKey, publicKey } = crypto.generateKeyPairSync('ec', { namedCurve: 'P-256' });
+      const testKid = 'test-es256-kid-001';
+
+      // Register the test public key in jwtVerifier cache
+      const { jwtVerifier } = await import('../src/services/jwtVerifier.js');
+      jwtVerifier.registerPublicKey(testKid, publicKey);
+
+      const es256Token = jwt.sign(
+        {
+          sub: user1Id,
+          email: user1Email,
+          aud: 'authenticated',
+          iss: 'https://vrgendezcvpzjuhcuhfo.supabase.co/auth/v1',
+          user_metadata: { full_name: 'Hrishikesh Owner' },
+        },
+        privateKey,
+        {
+          algorithm: 'ES256',
+          keyid: testKid,
+          expiresIn: '1h',
+        }
+      );
+
+      const verified = await jwtVerifier.verifyToken(es256Token);
+      if (verified.id !== user1Id) throw new Error(`ES256 verification returned wrong ID: ${verified.id}`);
+
+      // Verify the API accepts the ES256 Bearer token
+      const res = await fetch(`${baseUrl}/api/account/state`, {
+        headers: { Authorization: `Bearer ${es256Token}` },
+      });
+      if (res.status !== 200) throw new Error(`Expected 200 for ES256 Bearer token, got ${res.status}`);
+      const json = (await res.json()) as any;
+      if (json.user.id !== user1Id) throw new Error('User ID mismatch on ES256 API call');
+      if (json.store.id !== defaultStoreId) throw new Error('Store ID mismatch on ES256 API call');
+    });
   } finally {
     server!.close();
   }

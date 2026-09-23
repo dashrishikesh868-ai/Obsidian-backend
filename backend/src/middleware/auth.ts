@@ -4,6 +4,7 @@ import { env } from '../config/env.js';
 import { AuthenticatedRequest, UserRecord } from '../types/index.js';
 import { dataStore } from '../services/dataStore.js';
 import { getSupabaseClient, isLiveSupabaseConfigured } from '../services/supabase.js';
+import { jwtVerifier, sanitizeToken } from '../services/jwtVerifier.js';
 
 /**
  * Centralized Authentication Middleware with Cross-Device Fallback Identity.
@@ -32,63 +33,23 @@ export const requireAuth = async (
     // PRIORITY 1: Supabase JWT from Authorization: Bearer <token>
     // ------------------------------------------------------------------------
     if (authHeader && authHeader.startsWith('Bearer ')) {
-      const token = authHeader.split(' ')[1]?.trim();
+      const rawToken = authHeader.split(' ')[1];
+      const token = sanitizeToken(rawToken);
       if (token) {
-        // 1. Primary verification: Supabase Auth cryptographic verification via getUser(token)
-        if (isLiveSupabaseConfigured()) {
-          try {
-            const supabase = getSupabaseClient();
-            const { data, error } = await supabase.auth.getUser(token);
-            if (!error && data?.user) {
-              authUser = data.user;
-            }
-          } catch {
-            // Live verification failed or threw, fall through to secret verification
-          }
+        try {
+          authUser = await jwtVerifier.verifyToken(token);
+        } catch (err: any) {
+          console.log(`[AUTH] Bearer token verification failed: ${err.message}`);
+          res.status(401).json({
+            error: 'Unauthorized',
+            message: 'Invalid or expired Supabase authentication token.',
+          });
+          return;
         }
-
-        // 2. Secondary verification: Supabase JWT Secret verification
-        if (!authUser && env.SUPABASE_JWT_SECRET) {
-          try {
-            const decoded = jwt.verify(token, env.SUPABASE_JWT_SECRET) as any;
-            if (decoded && (decoded.sub || decoded.id)) {
-              authUser = {
-                id: decoded.sub || decoded.id,
-                email: decoded.email || `${decoded.sub || decoded.id}@supabase.user`,
-                user_metadata: decoded.user_metadata || {
-                  full_name: decoded.name || decoded.full_name || null,
-                  avatar_url: decoded.picture || decoded.avatar_url || null,
-                },
-              };
-            }
-          } catch {
-            // Fallback for decoded test tokens only in test environment
-            if (env.NODE_ENV === 'test') {
-              try {
-                const decoded = jwt.decode(token) as any;
-                if (decoded && (decoded.sub || decoded.id)) {
-                  authUser = {
-                    id: decoded.sub || decoded.id,
-                    email: decoded.email || `${decoded.sub || decoded.id}@test.user`,
-                    user_metadata: decoded.user_metadata || {
-                      full_name: decoded.name || decoded.full_name || 'Test User',
-                      avatar_url: null,
-                    },
-                  };
-                }
-              } catch {
-                // ignore
-              }
-            }
-          }
-        }
-      }
-
-      // If Bearer token was provided but failed cryptographic verification, reject immediately with 401
-      if (!authUser) {
+      } else {
         res.status(401).json({
           error: 'Unauthorized',
-          message: 'Invalid or expired Supabase authentication token.',
+          message: 'Missing or empty Bearer token.',
         });
         return;
       }

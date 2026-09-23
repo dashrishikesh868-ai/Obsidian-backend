@@ -8,6 +8,7 @@ import { validateRequest } from '../middleware/validate.js';
 import { AuthenticatedRequest } from '../types/index.js';
 import { getSupabaseClient, isLiveSupabaseConfigured } from '../services/supabase.js';
 import { dataStore } from '../services/dataStore.js';
+import { jwtVerifier } from '../services/jwtVerifier.js';
 
 const router = Router();
 
@@ -159,68 +160,13 @@ router.post(
     // ------------------------------------------------------------------------
     if (token) {
       let authUser: any = null;
-      let tokenErrorMsg: string | null = null;
-
-      // 1. Primary verification: Supabase Auth cryptographic verification via getUser(token)
-      if (isLiveSupabaseConfigured()) {
-        try {
-          const supabase = getSupabaseClient();
-          const { data, error } = await supabase.auth.getUser(token);
-          if (error) {
-            tokenErrorMsg = error.message;
-          } else if (data?.user) {
-            authUser = data.user;
-          }
-        } catch (err: any) {
-          tokenErrorMsg = err.message || 'Supabase verification failed';
-        }
-      }
-
-      // 2. Secondary verification: Supabase JWT Secret verification
-      if (!authUser && env.SUPABASE_JWT_SECRET) {
-        try {
-          const decoded = jwt.verify(token, env.SUPABASE_JWT_SECRET) as any;
-          if (decoded && (decoded.sub || decoded.id)) {
-            authUser = {
-              id: decoded.sub || decoded.id,
-              email: decoded.email || `${decoded.sub || decoded.id}@supabase.user`,
-              user_metadata: decoded.user_metadata || {
-                full_name: decoded.name || decoded.full_name || null,
-                avatar_url: decoded.picture || decoded.avatar_url || null,
-              },
-            };
-            tokenErrorMsg = null;
-          }
-        } catch (err: any) {
-          if (!tokenErrorMsg) tokenErrorMsg = err.message;
-        }
-      }
-
-      // 3. Test environment fallback for test-generated tokens
-      if (!authUser && env.NODE_ENV === 'test') {
-        try {
-          const decoded = jwt.decode(token) as any;
-          if (decoded && (decoded.sub || decoded.id)) {
-            authUser = {
-              id: decoded.sub || decoded.id,
-              email: decoded.email || `${decoded.sub || decoded.id}@test.user`,
-              user_metadata: decoded.user_metadata || {
-                full_name: decoded.name || decoded.full_name || 'Test User',
-                avatar_url: null,
-              },
-            };
-            tokenErrorMsg = null;
-          }
-        } catch {
-          // ignore
-        }
-      }
-
-      if (!authUser) {
-        console.log(`[AUTH] Token validation failed: ${tokenErrorMsg || 'Invalid or expired token'}`);
+      try {
+        authUser = await jwtVerifier.verifyToken(token);
+      } catch (err: any) {
+        console.log(`[AUTH] Token validation failed: ${err.message}`);
         res.status(401).json({
           error: 'Unauthorized',
-          message: tokenErrorMsg || 'Invalid or expired Supabase authentication token.',
+          message: err.message || 'Invalid or expired Supabase authentication token.',
         });
         return;
       }
