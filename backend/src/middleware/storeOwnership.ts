@@ -27,7 +27,11 @@ export const verifyStoreOwnership = async (
       return;
     }
 
-    if (store.user_id !== req.currentUser.id) {
+    const isOwner =
+      (store.owner_id && store.owner_id === req.currentUser.id) ||
+      store.user_id === req.currentUser.id;
+
+    if (!isOwner) {
       res.status(403).json({
         error: 'Forbidden',
         message: 'You do not have permission to manage this store.',

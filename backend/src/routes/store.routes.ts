@@ -268,6 +268,7 @@ router.post(
       }
 
       const newStore = await dataStore.createStore({
+        owner_id: req.currentUser!.id,
         user_id: req.currentUser!.id,
         name: effectiveName,
         store_name: effectiveName,

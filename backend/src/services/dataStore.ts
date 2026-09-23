@@ -199,19 +199,40 @@ export const dataStore = {
   async getStoresByUserId(userId: string): Promise<StoreRecord[]> {
     if (isLiveSupabaseConfigured()) {
       const client = getSupabaseClient();
-      const { data, error } = await client
-        .from('stores')
-        .select('*')
-        .eq('user_id', userId)
-        .order('created_at', { ascending: true });
+      let data: any[] | null = null;
+      let error: any = null;
 
+      // Primary check: try querying by owner_id or user_id
+      try {
+        const res = await client
+          .from('stores')
+          .select('*')
+          .or(`owner_id.eq.${userId},user_id.eq.${userId}`)
+          .order('created_at', { ascending: false });
+        data = res.data;
+        error = res.error;
+      } catch (err: any) {
+        error = err;
+      }
+
+      // If owner_id query fails (e.g. column owner_id not yet created), fallback to user_id
       if (error) {
-        throw new Error(`Database error fetching stores: ${error.message}`);
+        const fallbackRes = await client
+          .from('stores')
+          .select('*')
+          .eq('user_id', userId)
+          .order('created_at', { ascending: false });
+        if (fallbackRes.error) {
+          throw new Error(`Database error fetching stores: ${fallbackRes.error.message}`);
+        }
+        data = fallbackRes.data;
       }
 
       if (data) {
         return data.map((s, idx) => ({
           ...s,
+          owner_id: s.owner_id || s.user_id,
+          user_id: s.user_id || s.owner_id,
           name: s.name || s.store_name || s.shop_name || 'My Store',
           store_name: s.store_name || s.name || s.shop_name || 'My Store',
           shop_name: s.shop_name || s.name || 'My Store',
@@ -228,9 +249,10 @@ export const dataStore = {
 
     if (useTestMemory()) {
       return Array.from(testMemStores.values())
-        .filter((s) => s.user_id === userId)
+        .filter((s) => (s.owner_id && s.owner_id === userId) || s.user_id === userId)
         .map((s) => ({
           ...s,
+          owner_id: s.owner_id || s.user_id,
           store_name: s.store_name || s.name,
           phone: s.phone || s.contact_phone || null,
           contact_phone: s.contact_phone || s.phone || null,
@@ -238,6 +260,12 @@ export const dataStore = {
         .sort((a, b) => (b.is_default ? 1 : 0) - (a.is_default ? 1 : 0));
     }
     return [];
+  },
+
+  async getStoreByOwnerId(ownerId: string): Promise<StoreRecord | null> {
+    const stores = await this.getStoresByUserId(ownerId);
+    if (stores.length === 0) return null;
+    return stores.find((s) => s.owner_id === ownerId) || stores[0];
   },
 
   async getStoreById(storeId: string): Promise<StoreRecord | null> {
@@ -250,6 +278,8 @@ export const dataStore = {
       if (data) {
         return {
           ...data,
+          owner_id: data.owner_id || data.user_id,
+          user_id: data.user_id || data.owner_id,
           name: data.name || data.store_name || data.shop_name || 'My Store',
           store_name: data.store_name || data.name || data.shop_name || 'My Store',
           shop_name: data.shop_name || data.name || 'My Store',
@@ -268,6 +298,7 @@ export const dataStore = {
       if (!store) return null;
       return {
         ...store,
+        owner_id: store.owner_id || store.user_id,
         store_name: store.store_name || store.name,
         phone: store.phone || store.contact_phone || null,
         contact_phone: store.contact_phone || store.phone || null,
@@ -286,6 +317,8 @@ export const dataStore = {
       if (data) {
         return {
           ...data,
+          owner_id: data.owner_id || data.user_id,
+          user_id: data.user_id || data.owner_id,
           name: data.name || data.shop_name || 'My Store',
           shop_name: data.shop_name || data.name || 'My Store',
           address: data.address || data.location || '',
@@ -314,16 +347,35 @@ export const dataStore = {
   ): Promise<StoreRecord> {
     const stores = await this.getStoresByUserId(userId);
 
-    // 1. Look for explicit default store
-    const defaultStore = stores.find((s) => s.is_default);
-    if (defaultStore) return defaultStore;
+    // 1. Look for store matching owner_id
+    const ownerStore = stores.find((s) => s.owner_id === userId);
+    if (ownerStore) return ownerStore;
 
-    // 2. If user already owns at least one store, return the oldest one
-    if (stores.length > 0) {
-      return stores[0];
+    // 2. Look for explicit default store
+    const defaultStore = stores.find((s) => s.is_default);
+    if (defaultStore) {
+      if (!defaultStore.owner_id) {
+        try {
+          await this.updateStore(defaultStore.id, { owner_id: userId });
+          defaultStore.owner_id = userId;
+        } catch {}
+      }
+      return defaultStore;
     }
 
-    // 3. User has ZERO stores: Create an initial store linked to auth.users.id
+    // 3. If user already owns at least one store, return the oldest or populated one
+    if (stores.length > 0) {
+      const selected = stores[0];
+      if (!selected.owner_id) {
+        try {
+          await this.updateStore(selected.id, { owner_id: userId });
+          selected.owner_id = userId;
+        } catch {}
+      }
+      return selected;
+    }
+
+    // 4. User has ZERO stores: Create an initial store linked to auth.users.id
     const storeName = defaults?.name || (defaults as any)?.shop_name || 'My Store';
     const baseSlug = (slugify as any).default
       ? (slugify as any).default(storeName, { lower: true, strict: true })
@@ -335,21 +387,31 @@ export const dataStore = {
       slug = `${baseSlug}-${suffix++}`;
     }
 
-    return await this.createStore({
-      user_id: userId,
-      name: storeName,
-      slug,
-      business_type: defaults?.business_type || 'clothing',
-      description: defaults?.description || 'Curated storefront collection',
-      currency: defaults?.currency || '₹',
-      address: defaults?.address || null,
-      address_method: defaults?.address_method || 'manual',
-      contact_email: defaults?.contact_email || null,
-      contact_phone: defaults?.contact_phone || null,
-      social_links: defaults?.social_links || { instagram: '', facebook: '', twitter: '', whatsapp: '' },
-      selected_template_id: defaults?.selected_template_id || 'obsidian-classic',
-      is_default: true,
-    });
+    try {
+      return await this.createStore({
+        owner_id: userId,
+        user_id: userId,
+        name: storeName,
+        slug,
+        business_type: defaults?.business_type || 'clothing',
+        description: defaults?.description || 'Curated storefront collection',
+        currency: defaults?.currency || '₹',
+        address: defaults?.address || null,
+        address_method: defaults?.address_method || 'manual',
+        contact_email: defaults?.contact_email || null,
+        contact_phone: defaults?.contact_phone || null,
+        social_links: defaults?.social_links || { instagram: '', facebook: '', twitter: '', whatsapp: '' },
+        selected_template_id: defaults?.selected_template_id || 'obsidian-classic',
+        is_default: true,
+      });
+    } catch (err: any) {
+      // Race-condition protection: If duplicate was created concurrently by another device, return existing
+      const existingAfterRace = await this.getStoresByUserId(userId);
+      if (existingAfterRace.length > 0) {
+        return existingAfterRace[0];
+      }
+      throw err;
+    }
   },
 
   async createStore(store: Omit<StoreRecord, 'id' | 'created_at' | 'updated_at'>): Promise<StoreRecord> {
@@ -357,11 +419,14 @@ export const dataStore = {
     const storeAddress = store.address || (store as any).location || '';
     const storeOwner = (store as any).owner_name || 'Store Owner';
     const storePhone = store.phone || store.contact_phone || null;
+    const effectiveOwnerId = store.owner_id || store.user_id;
+    const effectiveUserId = store.user_id || store.owner_id || effectiveOwnerId;
 
     if (isLiveSupabaseConfigured()) {
       const client = getSupabaseClient();
       const payload: Record<string, any> = {
-        user_id: store.user_id,
+        owner_id: effectiveOwnerId,
+        user_id: effectiveUserId,
         name: storeName,
         store_name: storeName,
         shop_name: storeName,
@@ -392,12 +457,22 @@ export const dataStore = {
         is_default: store.is_default ?? true,
       };
 
-      const { data, error } = await client.from('stores').insert(payload).select().single();
+      let { data, error } = await client.from('stores').insert(payload).select().single();
+      if (error && error.message?.includes('owner_id')) {
+        // Fallback if column owner_id not in Supabase yet
+        delete payload.owner_id;
+        const res = await client.from('stores').insert(payload).select().single();
+        data = res.data;
+        error = res.error;
+      }
+
       if (error) {
         throw new Error(`Supabase store creation failed: ${error.message}`);
       }
       return {
         ...data,
+        owner_id: data.owner_id || effectiveOwnerId,
+        user_id: data.user_id || effectiveUserId,
         name: data.name || data.store_name || storeName,
         store_name: data.store_name || data.name || storeName,
         phone: data.phone || data.contact_phone || storePhone,
@@ -410,6 +485,8 @@ export const dataStore = {
       const newStore: StoreRecord = {
         ...store,
         id: randomUUID(),
+        owner_id: effectiveOwnerId,
+        user_id: effectiveUserId,
         name: storeName,
         store_name: storeName,
         phone: storePhone,
@@ -466,6 +543,8 @@ export const dataStore = {
       if (updates.formatted_address !== undefined) safeUpdates.formatted_address = updates.formatted_address;
       if (updates.maps_url !== undefined) safeUpdates.maps_url = updates.maps_url;
       if (updates.location_source !== undefined) safeUpdates.location_source = updates.location_source;
+      if (updates.owner_id !== undefined) safeUpdates.owner_id = updates.owner_id;
+      if (updates.user_id !== undefined) safeUpdates.user_id = updates.user_id;
       if (updates.is_default !== undefined) safeUpdates.is_default = updates.is_default;
       safeUpdates.updated_at = new Date().toISOString();
 
@@ -481,6 +560,8 @@ export const dataStore = {
       }
       return {
         ...data,
+        owner_id: data.owner_id || safeUpdates.owner_id || data.user_id,
+        user_id: data.user_id || safeUpdates.user_id || data.owner_id,
         name: data.name || data.store_name || safeUpdates.name,
         store_name: data.store_name || data.name || safeUpdates.name,
         phone: data.phone || data.contact_phone || safeUpdates.phone,
@@ -498,6 +579,8 @@ export const dataStore = {
       const updated: StoreRecord = {
         ...existing,
         ...updates,
+        owner_id: updates.owner_id !== undefined ? updates.owner_id : existing.owner_id,
+        user_id: updates.user_id !== undefined ? updates.user_id : existing.user_id,
         name: resolvedName,
         store_name: resolvedName,
         phone: resolvedPhone,
@@ -516,7 +599,7 @@ export const dataStore = {
       const client = getSupabaseClient();
       let query = client.from('stores').delete().eq('id', storeId);
       if (userId) {
-        query = query.eq('user_id', userId);
+        query = query.or(`owner_id.eq.${userId},user_id.eq.${userId}`);
       }
       const { error } = await query;
       if (error) {
@@ -528,7 +611,7 @@ export const dataStore = {
     if (useTestMemory()) {
       const existing = testMemStores.get(storeId);
       if (!existing) return false;
-      if (userId && existing.user_id !== userId) {
+      if (userId && existing.owner_id !== userId && existing.user_id !== userId) {
         throw new Error('Forbidden: You do not have permission to delete this store.');
       }
       // Cascade delete associated products, orders, deployments

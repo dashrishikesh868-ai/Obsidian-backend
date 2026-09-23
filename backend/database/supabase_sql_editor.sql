@@ -90,11 +90,12 @@ CREATE TRIGGER on_auth_user_created
     FOR EACH ROW EXECUTE PROCEDURE public.handle_new_user();
 
 -- ------------------------------------------------------------------------------
--- 2. STORES TABLE (Owned by auth.users)
+-- 2. STORES TABLE (Owned by auth.users via owner_id)
 -- ------------------------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS public.stores (
     id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
-    user_id UUID NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE,
+    owner_id UUID REFERENCES auth.users(id) ON DELETE CASCADE,
+    user_id UUID REFERENCES auth.users(id) ON DELETE CASCADE,
     name TEXT NOT NULL DEFAULT 'My Store',
     slug TEXT UNIQUE NOT NULL,
     owner_name TEXT,
@@ -129,6 +130,8 @@ CREATE TABLE IF NOT EXISTS public.stores (
 );
 
 -- Idempotent column migrations for existing stores tables
+ALTER TABLE public.stores ADD COLUMN IF NOT EXISTS owner_id UUID REFERENCES auth.users(id) ON DELETE CASCADE;
+ALTER TABLE public.stores ADD COLUMN IF NOT EXISTS user_id UUID REFERENCES auth.users(id) ON DELETE CASCADE;
 ALTER TABLE public.stores ADD COLUMN IF NOT EXISTS store_name TEXT;
 ALTER TABLE public.stores ADD COLUMN IF NOT EXISTS phone TEXT;
 ALTER TABLE public.stores ADD COLUMN IF NOT EXISTS latitude DOUBLE PRECISION;
@@ -138,7 +141,61 @@ ALTER TABLE public.stores ADD COLUMN IF NOT EXISTS formatted_address TEXT;
 ALTER TABLE public.stores ADD COLUMN IF NOT EXISTS maps_url TEXT;
 ALTER TABLE public.stores ADD COLUMN IF NOT EXISTS location_source TEXT DEFAULT 'manual';
 
--- Index for fast user and slug lookup
+-- Safe migration of existing store rows to owner_id without duplicate key collision
+-- For each user_id, assign owner_id to their active primary store (prioritizing stores with products)
+DO $$
+BEGIN
+    WITH primary_stores AS (
+        SELECT DISTINCT ON (user_id) s.id
+        FROM public.stores s
+        LEFT JOIN (
+            SELECT store_id, COUNT(*) as p_count 
+            FROM public.products 
+            GROUP BY store_id
+        ) p ON s.id = p.store_id
+        WHERE s.user_id IS NOT NULL
+        ORDER BY s.user_id, COALESCE(p.p_count, 0) DESC, s.created_at DESC
+    )
+    UPDATE public.stores
+    SET owner_id = user_id
+    WHERE id IN (SELECT id FROM primary_stores)
+      AND owner_id IS NULL;
+END $$;
+
+-- Enforce UNIQUE(owner_id) constraint safely
+DO $$
+BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint WHERE conname = 'stores_owner_id_unique'
+    ) THEN
+        ALTER TABLE public.stores ADD CONSTRAINT stores_owner_id_unique UNIQUE (owner_id);
+    END IF;
+EXCEPTION
+    WHEN OTHERS THEN
+        RAISE NOTICE 'stores_owner_id_unique constraint already applied or handled: %', SQLERRM;
+END $$;
+
+-- Automatic synchronization trigger to keep owner_id and user_id in sync for backwards compatibility
+CREATE OR REPLACE FUNCTION public.sync_store_ownership()
+RETURNS TRIGGER AS $$
+BEGIN
+    IF NEW.owner_id IS NULL AND NEW.user_id IS NOT NULL THEN
+        NEW.owner_id = NEW.user_id;
+    ELSIF NEW.user_id IS NULL AND NEW.owner_id IS NOT NULL THEN
+        NEW.user_id = NEW.owner_id;
+    END IF;
+    RETURN NEW;
+END;
+$$ LANGUAGE plpgsql;
+
+DROP TRIGGER IF EXISTS tr_sync_store_ownership ON public.stores;
+CREATE TRIGGER tr_sync_store_ownership
+    BEFORE INSERT OR UPDATE ON public.stores
+    FOR EACH ROW
+    EXECUTE PROCEDURE public.sync_store_ownership();
+
+-- Indexes for fast lookup by owner_id, user_id, and slug
+CREATE INDEX IF NOT EXISTS idx_stores_owner_id ON public.stores(owner_id);
 CREATE INDEX IF NOT EXISTS idx_stores_user_id ON public.stores(user_id);
 CREATE INDEX IF NOT EXISTS idx_stores_slug ON public.stores(slug);
 
@@ -341,12 +398,12 @@ CREATE POLICY "Users can manage own profile" ON public.profiles
 -- Users can create their own stores
 DROP POLICY IF EXISTS "Users can create own stores" ON public.stores;
 CREATE POLICY "Users can create own stores" ON public.stores
-    FOR INSERT WITH CHECK (auth.uid() = user_id);
+    FOR INSERT WITH CHECK (auth.uid() = owner_id OR auth.uid() = user_id);
 
 -- Users can read their own stores
 DROP POLICY IF EXISTS "Users can read own stores" ON public.stores;
 CREATE POLICY "Users can read own stores" ON public.stores
-    FOR SELECT USING (auth.uid() = user_id);
+    FOR SELECT USING (auth.uid() = owner_id OR auth.uid() = user_id);
 
 -- Public can read published stores for public storefront display
 DROP POLICY IF EXISTS "Public read stores" ON public.stores;
@@ -356,12 +413,13 @@ CREATE POLICY "Public read stores" ON public.stores
 -- Users can update their own stores
 DROP POLICY IF EXISTS "Users can update own stores" ON public.stores;
 CREATE POLICY "Users can update own stores" ON public.stores
-    FOR UPDATE USING (auth.uid() = user_id) WITH CHECK (auth.uid() = user_id);
+    FOR UPDATE USING (auth.uid() = owner_id OR auth.uid() = user_id)
+    WITH CHECK (auth.uid() = owner_id OR auth.uid() = user_id);
 
 -- Users can delete their own stores
 DROP POLICY IF EXISTS "Users can delete own stores" ON public.stores;
 CREATE POLICY "Users can delete own stores" ON public.stores
-    FOR DELETE USING (auth.uid() = user_id);
+    FOR DELETE USING (auth.uid() = owner_id OR auth.uid() = user_id);
 
 -- Products: store owner manages products; public can read products of any store
 DROP POLICY IF EXISTS "Store owners manage products" ON public.products;
@@ -369,7 +427,8 @@ CREATE POLICY "Store owners manage products" ON public.products
     FOR ALL USING (
         EXISTS (
             SELECT 1 FROM public.stores
-            WHERE stores.id = products.store_id AND stores.user_id = auth.uid()
+            WHERE stores.id = products.store_id 
+              AND (stores.owner_id = auth.uid() OR stores.user_id = auth.uid())
         )
     );
 
@@ -383,7 +442,8 @@ CREATE POLICY "Store owners manage orders" ON public.orders
     FOR ALL USING (
         EXISTS (
             SELECT 1 FROM public.stores
-            WHERE stores.id = orders.store_id AND stores.user_id = auth.uid()
+            WHERE stores.id = orders.store_id 
+              AND (stores.owner_id = auth.uid() OR stores.user_id = auth.uid())
         )
     );
 
@@ -397,7 +457,8 @@ CREATE POLICY "Store owners manage deployments" ON public.deployments
     FOR ALL USING (
         EXISTS (
             SELECT 1 FROM public.stores
-            WHERE stores.id = deployments.store_id AND stores.user_id = auth.uid()
+            WHERE stores.id = deployments.store_id 
+              AND (stores.owner_id = auth.uid() OR stores.user_id = auth.uid())
         )
     );
 

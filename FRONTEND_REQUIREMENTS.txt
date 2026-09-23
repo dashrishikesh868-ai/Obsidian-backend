@@ -1,0 +1,390 @@
+================================================================================
+          OBSIDIAN FRONTEND INTEGRATION REQUIREMENTS SPECIFICATION
+                      Generated from Backend Codebase
+================================================================================
+
+This document details all requirements, environment variables, authentication
+flows, API endpoints, payload contracts, and data structures required by the
+OBSIDIAN Backend for full frontend functionality.
+
+--------------------------------------------------------------------------------
+1. ENVIRONMENT VARIABLES
+--------------------------------------------------------------------------------
+The frontend (.env.local or production hosting environment variables) must have:
+
+NEXT_PUBLIC_BACKEND_URL=http://localhost:4000
+NEXT_PUBLIC_API_URL=http://localhost:4000
+# For Production:
+# NEXT_PUBLIC_BACKEND_URL=https://obsidian-backend-1.onrender.com
+# NEXT_PUBLIC_API_URL=https://obsidian-backend-1.onrender.com
+
+# If Frontend uses Supabase Auth directly client-side:
+NEXT_PUBLIC_SUPABASE_URL=https://<your-project-id>.supabase.co
+NEXT_PUBLIC_SUPABASE_ANON_KEY=<your-supabase-anon-publishable-key>
+
+--------------------------------------------------------------------------------
+2. AUTHENTICATION & SESSION HANDLING
+--------------------------------------------------------------------------------
+All merchant endpoints require a valid Supabase Auth JWT token.
+
+A. Storage Keys (localStorage):
+   - "obsidian_token"   : The Supabase access token (JWT string).
+   - "obsidian_session" : JSON string of authenticated user:
+     {
+       "id": "UUID-from-supabase-auth",
+       "email": "user@example.com",
+       "full_name": "Full Name",
+       "avatar_url": "https://...",
+       "role": "merchant"
+     }
+
+B. Request Headers Required for Merchant Endpoints:
+   - Authorization: Bearer <obsidian_token>
+   - Content-Type: application/json (for JSON requests, omitted for FormData)
+
+C. Fallback / Dev Headers (Optional, supported by backend):
+   - x-user-id: <user-uuid>
+   - x-user-email: <user-email>
+   - x-user-name: <user-full-name>
+
+D. Authentication Endpoints:
+   - POST /api/auth/signup
+     Body: { "email": string, "password": string, "full_name"?: string }
+     Response: { "message": string, "user": object, "token": string, "session": object }
+
+   - POST /api/auth/login
+     Body: { "email": string, "password": string }
+     Response: { "message": string, "user": object, "token": string, "session": object }
+
+   - GET /api/auth/me
+     Headers: Bearer token
+     Response: { "user": object }
+
+   - POST /api/auth/sync
+     Headers: Bearer token
+     Response: { "message": string, "user": object }
+
+   - POST /api/auth/update-password
+     Headers: Bearer token
+     Body: { "password": string }
+
+--------------------------------------------------------------------------------
+3. DASHBOARD STATE & CROSS-DEVICE PERSISTENCE
+--------------------------------------------------------------------------------
+To load all merchant data on login or app reload across any device:
+
+A. GET /api/account/state
+   Headers: Bearer token
+   Returns:
+   {
+     "user": { "id": "uuid", "email": "...", "full_name": "...", "role": "merchant" },
+     "store": {
+       "id": "uuid",
+       "name": "Store Name",
+       "slug": "store-slug",
+       "ownerName": "...",
+       "businessType": "clothing",
+       "customBusinessType": null,
+       "customOptions": [],
+       "address": "...",
+       "addressMethod": "manual" | "gps",
+       "currency": "₹",
+       "logoUrl": "...",
+       "bannerUrl": "...",
+       "selectedTemplateId": "obsidian-classic",
+       "latitude": number | null,
+       "longitude": number | null,
+       "placeId": string | null,
+       "mapsUrl": string | null,
+       "formattedAddress": string | null
+     },
+     "products": [
+       {
+         "id": number,             // numeric client ID for UI compatibility
+         "backendId": "uuid",      // PostgreSQL UUID
+         "name": "Product Name",
+         "price": number,
+         "discountPrice": number | null,
+         "stock": number,
+         "category": "Apparel",
+         "description": "...",
+         "image": "https://...",
+         "status": "active" | "draft" | "archived"
+       }
+     ],
+     "orders": [
+       {
+         "id": number,             // numeric client ID
+         "backendId": "uuid",      // PostgreSQL UUID
+         "customerName": "...",
+         "customerPhone": "...",
+         "customerAddress": "...",
+         "paymentMethod": "COD" | "Online",
+         "status": "pending" | "processing" | "completed" | "cancelled",
+         "totalPrice": number,
+         "totalAmount": number,
+         "items": [...],
+         "createdAt": "ISO-Date"
+       }
+     ],
+     "analytics": {
+       "revenue": number,
+       "orders": number,
+       "products": number,
+       "visitors": number
+     }
+   }
+
+B. State Sync / Migration (Offline to Cloud):
+   - POST /api/account/import-local-state
+     Body: { "store": object, "products": array, "orders": array }
+   - PUT /api/account/state
+     Body: { "store": object, "products": array, "orders": array }
+
+--------------------------------------------------------------------------------
+4. STORE MANAGEMENT CONTRACTS
+--------------------------------------------------------------------------------
+A. List User Stores:
+   - GET /api/stores/me (Bearer token required)
+     Returns: { "stores": [...], "defaultStore": {...} }
+
+B. Create Store:
+   - POST /api/stores (Bearer token required)
+     Body:
+     {
+       "name": string (or "store_name"),
+       "slug"?: string (auto-generated from name if omitted),
+       "owner_name"?: string (or "ownerName"),
+       "business_type"?: string,
+       "custom_business_type"?: string,
+       "custom_options"?: string[] (e.g. ["gift_wrapping"]),
+       "address"?: string,
+       "address_method"?: "manual" | "gps",
+       "currency"?: string (default "₹"),
+       "logo_url"?: string,
+       "banner_url"?: string,
+       "selected_template_id"?: string (e.g. "obsidian-classic")
+     }
+     * If an address is provided, backend geocodes it automatically into latitude, longitude, and mapsUrl.
+
+C. Get / Update Store:
+   - GET /api/stores/:storeId (Bearer token required)
+   - PATCH /api/stores/:storeId (Bearer token required)
+   - PUT /api/stores/:storeId (Bearer token required)
+   - DELETE /api/stores/:storeId (Bearer token required)
+
+D. Update Location Specifically:
+   - PATCH /api/stores/:storeId/location (Bearer token required)
+     Body:
+     {
+       "latitude": number,
+       "longitude": number,
+       "formattedAddress"?: string,
+       "placeId"?: string,
+       "mapsUrl"?: string
+     }
+
+E. Select Template:
+   - POST /api/stores/:storeId/select-template (Bearer token required)
+     Body: { "templateId": string }
+
+--------------------------------------------------------------------------------
+5. PRODUCT MANAGEMENT CONTRACTS
+--------------------------------------------------------------------------------
+All product routes under /api/stores/:storeId/products require Bearer token of the store owner.
+
+A. List Products:
+   - GET /api/stores/:storeId/products?search=&category=&status=
+     Returns: { "products": [ camelCase DTOs ], "rawProducts": [ snake_case DB rows ] }
+
+B. Create Product:
+   - POST /api/stores/:storeId/products
+     Body:
+     {
+       "id"?: number | string,          // Optional client-generated ID for offline-first sync
+       "name": string (required),
+       "price": number (required),
+       "discountPrice"?: number,        // or discount_price
+       "stock": number (required),
+       "category"?: string,
+       "description"?: string,
+       "image"?: string,                // or image_url
+       "status"?: "active" | "draft" | "archived" (default: "active")
+     }
+
+C. Update Product:
+   - PUT /api/stores/:storeId/products/:productId (Accepts numeric client_id or UUID)
+     Body: Product fields to update
+
+D. Stock Adjustment:
+   - PATCH /api/stores/:storeId/products/:productId/stock
+     Body: { "delta": number } OR { "stock": number }
+
+E. Delete Product:
+   - DELETE /api/stores/:storeId/products/:productId
+
+--------------------------------------------------------------------------------
+6. ORDER MANAGEMENT & PUBLIC CHECKOUT
+--------------------------------------------------------------------------------
+A. Place Order (PUBLIC / CUSTOMER CHECKOUT - NO AUTH REQUIRED):
+   - POST /api/stores/:storeId/orders
+
+   Multi-Item Order Format (Recommended):
+   {
+     "id"?: number,                     // Optional client order ID
+     "customerName": string (required),
+     "customerPhone"?: string,
+     "customerAddress"?: string,
+     "paymentMethod"?: string,          // e.g. "COD", "Online", "Card"
+     "items": [
+       {
+         "productId": string | number,  // Must belong to this store
+         "quantity": number,            // > 0
+         "price"?: number
+       }
+     ]
+   }
+
+   Single-Item Order Format (Legacy Compatible):
+   {
+     "id"?: number,
+     "productId": string | number,
+     "productName"?: string,
+     "quantity": number,
+     "customerName": string,
+     "customerPhone"?: string,
+     "customerAddress"?: string,
+     "paymentMethod"?: string
+   }
+
+   Behavior:
+   - Stock is decremented atomically.
+   - If stock is insufficient, returns 400 Bad Request:
+     { "success": false, "error": "INSUFFICIENT_STOCK", "message": "..." }
+   - If productId does not belong to target store, returns 400 Bad Request.
+
+B. Merchant Order Retrieval & Status (Bearer token required):
+   - GET /api/stores/:storeId/orders
+   - GET /api/stores/:storeId/orders/:orderId
+   - PATCH /api/stores/:storeId/orders/:orderId/status
+     Body: { "status": "pending" | "processing" | "completed" | "cancelled" }
+   - DELETE /api/stores/:storeId/orders/:orderId
+
+--------------------------------------------------------------------------------
+7. PUBLIC STOREFRONT (BUYER BROWSING - NO AUTH REQUIRED)
+--------------------------------------------------------------------------------
+Used by public buyers visiting the merchant's live store:
+
+A. GET /api/public/store/:slug
+   Returns:
+   {
+     "store": {
+       "id": "uuid",
+       "name": "...",
+       "slug": "...",
+       "owner_name": "...",
+       "business_type": "...",
+       "address": "...",
+       "currency": "₹",
+       "logo_url": "...",
+       "banner_url": "...",
+       "latitude": number,
+       "longitude": number,
+       "maps_url": "...",
+       "selected_template_id": "..."
+     },
+     "products": [
+       // ONLY active products. Draft and archived products are excluded.
+     ],
+     "template": {
+       "id": "...",
+       "name": "...",
+       "theme": { ... }
+     }
+   }
+   * Sensitive merchant user_id and tokens are never returned by this endpoint.
+
+B. GET /api/templates
+   Returns available storefront themes and templates.
+
+--------------------------------------------------------------------------------
+8. MEDIA / FILE UPLOADS (SUPABASE STORAGE)
+--------------------------------------------------------------------------------
+Endpoint: POST /api/stores/:storeId/upload (Bearer token required)
+
+ContentType: multipart/form-data
+Fields:
+  - "file"     : Binary image file (JPEG, PNG, WebP, GIF, SVG; Max size: 5MB)
+  - "category" : "logo" | "banner" | "product" (required)
+  - "productId": string (required only if category is "product" and updating specific product)
+
+Returns:
+  {
+    "message": "File uploaded successfully",
+    "url": "https://<supabase-storage-cdn-url>/stores/:storeId/<category>/...",
+    "path": "stores/:storeId/<category>/...",
+    "store": {...}
+  }
+
+Note:
+  - Category "logo" automatically updates store.logo_url in the database.
+  - Category "banner" automatically updates store.banner_url in the database.
+  - Category "product" with productId automatically updates product.image_url.
+
+--------------------------------------------------------------------------------
+9. REAL-TIME SERVER-SENT EVENTS (SSE)
+--------------------------------------------------------------------------------
+Endpoint: GET /api/stores/:storeId/realtime?token=<obsidian_token>
+
+The frontend can establish a native EventSource listener:
+const es = new EventSource(`${API_URL}/api/stores/${storeId}/realtime?token=${token}`);
+es.onmessage = (event) => {
+  const { type, payload } = JSON.parse(event.data);
+};
+
+Events emitted by backend:
+  - "ORDER_CREATED"             : payload = { order }
+  - "ORDER_STATUS_UPDATED"      : payload = { orderId, status, order }
+  - "ORDER_DELETED"             : payload = { orderId }
+  - "STOCK_UPDATED"             : payload = { productId, stock }
+  - "PRODUCT_UPDATED"           : payload = { product }
+  - "STORE_UPDATED"             : payload = { store }
+  - "STORE_DEPLOYMENT_UPDATED"  : payload = { storeId, deployment }
+
+--------------------------------------------------------------------------------
+10. DEPLOYMENTS & LIVE STORE DOMAINS
+--------------------------------------------------------------------------------
+A. Deploy Store:
+   - POST /api/stores/:storeId/deploy (Bearer token required)
+     Optional Body: { "templateId": "bold_dark" }
+     Returns:
+     {
+       "message": "Deployment initiated",
+       "liveUrl": "https://<store-slug>.obsidian.store",
+       "deploymentId": "...",
+       "status": "BUILDING" | "READY" | "ERROR",
+       "deployment": {...}
+     }
+
+B. Polling Deployment Status:
+   - GET /api/stores/:storeId/deployment-status (Bearer token required)
+     Returns:
+     {
+       "deploymentId": "...",
+       "status": "BUILDING" | "READY" | "ERROR",
+       "statusMessage": "Store is deployed and ready for traffic.",
+       "liveUrl": "https://<store-slug>.obsidian.store",
+       "createdAt": "..."
+     }
+
+--------------------------------------------------------------------------------
+11. CORS & SERVER COMPATIBILITY
+--------------------------------------------------------------------------------
+The backend allows CORS origins configured via ALLOWED_ORIGIN in backend/.env:
+- http://localhost:3000 (Next.js default)
+- http://localhost:5173 (Vite default)
+- https://obsidian-alpha-wheat.vercel.app (Production frontend)
+
+If your frontend runs on a different port or custom domain, ensure it is added to
+the backend's ALLOWED_ORIGIN comma-separated list.
+================================================================================

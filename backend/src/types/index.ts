@@ -20,6 +20,7 @@ export interface SocialLinks {
 
 export interface StoreRecord {
   id: string;
+  owner_id?: string | null;
   user_id: string;
   name: string;
   store_name?: string | null;
@@ -239,6 +240,10 @@ export interface FrontendOrderDTO {
 
 export interface FrontendStoreDTO {
   id: string;
+  owner_id?: string | null;
+  ownerId?: string | null;
+  user_id?: string | null;
+  userId?: string | null;
   name: string;
   store_name?: string | null;
   shopName?: string;
@@ -398,9 +403,14 @@ export function toFrontendStore(store: StoreRecord): FrontendStoreDTO {
   const resolvedAddress = store.address || (store as any).location || null;
   const resolvedOwner = (store as any).owner_name || null;
   const resolvedPhone = store.phone || store.contact_phone || null;
+  const effectiveOwner = store.owner_id || store.user_id;
 
   return {
     id: store.id,
+    owner_id: effectiveOwner,
+    ownerId: effectiveOwner,
+    user_id: store.user_id || store.owner_id,
+    userId: store.user_id || store.owner_id,
     name: resolvedName,
     store_name: resolvedName,
     shopName: resolvedName,
