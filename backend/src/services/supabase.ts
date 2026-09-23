@@ -15,6 +15,21 @@ export function getSupabaseClient(): SupabaseClient {
   return supabaseClient;
 }
 
+let supabaseAnonClient: SupabaseClient | null = null;
+
+export function getSupabaseAnonClient(): SupabaseClient {
+  if (!supabaseAnonClient) {
+    const anonKey = env.SUPABASE_ANON_KEY || env.SUPABASE_PUBLISHABLE_KEY || env.SUPABASE_SERVICE_ROLE_KEY;
+    supabaseAnonClient = createClient(env.SUPABASE_URL, anonKey, {
+      auth: {
+        persistSession: false,
+        autoRefreshToken: false,
+      },
+    });
+  }
+  return supabaseAnonClient;
+}
+
 export const isLiveSupabaseConfigured = (): boolean => {
   if (process.env.NODE_ENV === 'test' || env.NODE_ENV === 'test') {
     return false;

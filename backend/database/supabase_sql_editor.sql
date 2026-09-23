@@ -47,46 +47,57 @@ CREATE TABLE IF NOT EXISTS public.users (
 
 -- Trigger to sync auth.users to public.profiles automatically on new user signup
 CREATE OR REPLACE FUNCTION public.handle_new_user()
-RETURNS TRIGGER AS $$
+RETURNS TRIGGER
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
 BEGIN
-    INSERT INTO public.profiles (id, email, full_name, avatar_url, role)
-    VALUES (
-        NEW.id,
-        NEW.email,
-        COALESCE(NEW.raw_user_meta_data->>'full_name', NEW.raw_user_meta_data->>'name', split_part(NEW.email, '@', 1)),
-        NEW.raw_user_meta_data->>'avatar_url',
-        COALESCE(NEW.raw_user_meta_data->>'role', 'merchant')
-    )
-    ON CONFLICT (id) DO UPDATE
-    SET email = EXCLUDED.email,
-        full_name = COALESCE(EXCLUDED.full_name, public.profiles.full_name),
-        avatar_url = COALESCE(EXCLUDED.avatar_url, public.profiles.avatar_url),
-        role = COALESCE(EXCLUDED.role, public.profiles.role, 'merchant'),
-        updated_at = NOW();
+    BEGIN
+        INSERT INTO public.profiles (id, email, full_name, avatar_url, role)
+        VALUES (
+            NEW.id,
+            COALESCE(NEW.email, ''),
+            COALESCE(NEW.raw_user_meta_data->>'full_name', NEW.raw_user_meta_data->>'name', split_part(COALESCE(NEW.email, ''), '@', 1)),
+            NEW.raw_user_meta_data->>'avatar_url',
+            COALESCE(NEW.raw_user_meta_data->>'role', 'merchant')
+        )
+        ON CONFLICT (id) DO UPDATE
+        SET email = EXCLUDED.email,
+            full_name = COALESCE(EXCLUDED.full_name, public.profiles.full_name),
+            avatar_url = COALESCE(EXCLUDED.avatar_url, public.profiles.avatar_url),
+            role = COALESCE(EXCLUDED.role, public.profiles.role, 'merchant'),
+            updated_at = NOW();
+    EXCEPTION WHEN OTHERS THEN
+        -- Never abort auth transaction if profile insert fails
+    END;
 
-    -- Also keep public.users in sync if table exists
-    INSERT INTO public.users (id, email, full_name, avatar_url, role)
-    VALUES (
-        NEW.id,
-        NEW.email,
-        COALESCE(NEW.raw_user_meta_data->>'full_name', NEW.raw_user_meta_data->>'name', split_part(NEW.email, '@', 1)),
-        NEW.raw_user_meta_data->>'avatar_url',
-        COALESCE(NEW.raw_user_meta_data->>'role', 'merchant')
-    )
-    ON CONFLICT (id) DO UPDATE
-    SET email = EXCLUDED.email,
-        full_name = COALESCE(EXCLUDED.full_name, public.users.full_name),
-        avatar_url = COALESCE(EXCLUDED.avatar_url, public.users.avatar_url),
-        role = COALESCE(EXCLUDED.role, public.users.role, 'merchant'),
-        updated_at = NOW();
+    BEGIN
+        INSERT INTO public.users (id, email, full_name, avatar_url, role)
+        VALUES (
+            NEW.id,
+            COALESCE(NEW.email, ''),
+            COALESCE(NEW.raw_user_meta_data->>'full_name', NEW.raw_user_meta_data->>'name', split_part(COALESCE(NEW.email, ''), '@', 1)),
+            NEW.raw_user_meta_data->>'avatar_url',
+            COALESCE(NEW.raw_user_meta_data->>'role', 'merchant')
+        )
+        ON CONFLICT (id) DO UPDATE
+        SET email = EXCLUDED.email,
+            full_name = COALESCE(EXCLUDED.full_name, public.users.full_name),
+            avatar_url = COALESCE(EXCLUDED.avatar_url, public.users.avatar_url),
+            role = COALESCE(EXCLUDED.role, public.users.role, 'merchant'),
+            updated_at = NOW();
+    EXCEPTION WHEN OTHERS THEN
+        -- Never abort auth transaction if user insert fails
+    END;
 
     RETURN NEW;
 END;
-$$ LANGUAGE plpgsql SECURITY DEFINER;
+$$;
 
 DROP TRIGGER IF EXISTS on_auth_user_created ON auth.users;
 CREATE TRIGGER on_auth_user_created
-    AFTER INSERT OR UPDATE ON auth.users
+    AFTER INSERT ON auth.users
     FOR EACH ROW EXECUTE PROCEDURE public.handle_new_user();
 
 -- ------------------------------------------------------------------------------

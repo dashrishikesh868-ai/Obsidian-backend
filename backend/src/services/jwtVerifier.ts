@@ -160,10 +160,11 @@ class SupabaseJwtVerifier {
       `[AUTH] Validating JWT: alg=${alg}, kid=${kid || 'none'}, iss=${iss}`
     );
 
-    // Check expiration claim
+    // Check expiration claim with 60s clock skew tolerance
     if ((payload as any)?.exp) {
       const exp = (payload as any).exp * 1000;
-      if (Date.now() >= exp) {
+      const clockToleranceMs = 60 * 1000;
+      if (Date.now() - clockToleranceMs >= exp) {
         throw new Error('Token expired');
       }
     }
@@ -187,6 +188,7 @@ class SupabaseJwtVerifier {
         try {
           const decoded = jwt.verify(token, publicKey, {
             algorithms: [alg as any],
+            clockTolerance: 60,
           }) as JwtPayload;
 
           verifiedPayload = decoded;
@@ -207,6 +209,7 @@ class SupabaseJwtVerifier {
         try {
           const decoded = jwt.verify(token, secret, {
             algorithms: ['HS256'],
+            clockTolerance: 60,
           }) as JwtPayload;
 
           verifiedPayload = decoded;

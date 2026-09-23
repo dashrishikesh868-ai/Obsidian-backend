@@ -6,7 +6,7 @@ import { env } from '../config/env.js';
 import { requireAuth } from '../middleware/auth.js';
 import { validateRequest } from '../middleware/validate.js';
 import { AuthenticatedRequest } from '../types/index.js';
-import { getSupabaseClient, isLiveSupabaseConfigured } from '../services/supabase.js';
+import { getSupabaseClient, getSupabaseAnonClient, isLiveSupabaseConfigured } from '../services/supabase.js';
 import { dataStore } from '../services/dataStore.js';
 import { jwtVerifier } from '../services/jwtVerifier.js';
 
@@ -252,18 +252,26 @@ router.post(
       }
 
       try {
-        const supabase = getSupabaseClient();
-        console.log(`[AUTH] Authenticating email credentials via Supabase`);
+        const supabase = getSupabaseAnonClient();
+        console.log(`[AUTH] Authenticating email credentials via Supabase Anon Client`);
         const { data, error } = await supabase.auth.signInWithPassword({
           email,
           password,
         });
 
         if (error || !data.user || !data.session) {
-          console.log(`[AUTH] Supabase signInWithPassword failed: ${error?.message || 'Invalid credentials'}`);
+          const rawMsg = error?.message || 'Invalid credentials';
+          console.log(`[AUTH] Supabase signInWithPassword failed: ${rawMsg}`);
+
+          let userFacingMsg = rawMsg;
+          if (rawMsg.toLowerCase().includes('database error granting user')) {
+            userFacingMsg =
+              'Database error granting user: A database trigger on auth.users in Supabase is misconfigured (ran on UPDATE or threw an exception). Run the provided SQL migration in the Supabase SQL Editor to resolve.';
+          }
+
           res.status(401).json({
             error: 'Authentication Failed',
-            message: error?.message || 'Invalid email or password.',
+            message: userFacingMsg,
           });
           return;
         }
