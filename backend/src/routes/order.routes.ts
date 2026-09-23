@@ -255,6 +255,8 @@ router.post(
           total_price: finalPrice,
           total_amount: finalPrice,
           status: b.status || 'pending',
+          date: b.date || b.orderDate || b.order_date || b.createdAt,
+          createdAt: b.createdAt,
           items: [
             {
               productName: b.productName || b.product_name,

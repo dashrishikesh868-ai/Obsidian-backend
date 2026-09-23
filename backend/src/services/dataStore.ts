@@ -9,6 +9,7 @@ import {
   DeploymentRecord,
   generateNumericId,
 } from '../types/index.js';
+import { extractAndNormalizeOrderTimestamp } from '../utils/dateUtils.js';
 
 // Isolated in-memory tables strictly for unit test mode fallback
 const testMemUsers: Map<string, UserRecord> = new Map();
@@ -1050,7 +1051,7 @@ export const dataStore = {
   },
 
   async createOrder(
-    order: Omit<OrderRecord, 'id' | 'order_date'> & { id?: number | string; order_date?: string }
+    order: Omit<OrderRecord, 'id' | 'order_date'> & { id?: number | string; order_date?: string; [key: string]: any }
   ): Promise<OrderRecord> {
     const clientId =
       order.client_id !== undefined && order.client_id !== null
@@ -1061,6 +1062,7 @@ export const dataStore = {
 
     const totalAmount = Number(order.total_price ?? order.total_amount ?? 0);
     const orderItems = Array.isArray(order.items) ? order.items : [];
+    const normalizedDate = extractAndNormalizeOrderTimestamp(order);
 
     if (isLiveSupabaseConfigured()) {
       const client = getSupabaseClient();
@@ -1079,15 +1081,20 @@ export const dataStore = {
         total_amount: totalAmount,
         items: orderItems,
         status: order.status || 'pending',
-        date: order.order_date || order.date || new Date().toISOString(),
-        order_date: order.order_date || order.date || new Date().toISOString(),
+        date: normalizedDate,
+        order_date: normalizedDate,
       };
 
       const { data, error } = await resilientSupabaseInsert(client, 'orders', payload);
       if (error) {
         throw new Error(`Failed to create order in PostgreSQL: ${error.message}`);
       }
-      return { ...data, client_id: clientId } as OrderRecord;
+      return {
+        ...data,
+        client_id: clientId,
+        date: normalizedDate,
+        order_date: normalizedDate,
+      } as OrderRecord;
     }
 
     if (useTestMemory()) {
@@ -1102,7 +1109,8 @@ export const dataStore = {
         customer_phone: order.customer_phone || null,
         customer_address: order.customer_address || null,
         payment_method: order.payment_method || null,
-        order_date: order.order_date || order.date || new Date().toISOString(),
+        order_date: normalizedDate,
+        date: normalizedDate,
       };
       testMemOrders.set(String(newOrder.id), newOrder);
       return newOrder;

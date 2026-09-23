@@ -6,6 +6,7 @@ import {
   toFrontendStore,
   generateNumericId,
 } from '../types/index.js';
+import { extractAndNormalizeOrderTimestamp } from '../utils/dateUtils.js';
 import { dataStore } from './dataStore.js';
 import { analyticsService } from './analyticsService.js';
 import { realtimeService } from './realtimeService.js';
@@ -175,12 +176,17 @@ export const syncService = {
           status: p.status || 'active',
         };
 
-        if (existingId) {
-          await dataStore.updateProduct(existingId, productPayload);
-        } else {
-          const created = await dataStore.createProduct(productPayload);
-          existingProductById.set(String(created.id), String(created.id));
-          existingProductByName.set(created.name.toLowerCase().trim(), String(created.id));
+        try {
+          if (existingId) {
+            await dataStore.updateProduct(existingId, productPayload);
+          } else {
+            const created = await dataStore.createProduct(productPayload);
+            existingProductById.set(String(created.id), String(created.id));
+            existingProductByName.set(created.name.toLowerCase().trim(), String(created.id));
+          }
+        } catch (prodErr: any) {
+          const safeProdId = p?.id ?? p?.clientId ?? 'unknown';
+          console.warn(`[SyncService] Skipping malformed product (id: ${safeProdId}): ${prodErr.message}`);
         }
       }
     }
@@ -196,25 +202,46 @@ export const syncService = {
 
     if (Array.isArray(data.orders) && data.orders.length > 0) {
       for (const o of data.orders) {
-        const orderKey = String(o.id);
-        const comboKey = `${o.customerName}_${o.productName}_${o.totalPrice}`.toLowerCase();
-        if (existingOrderKeys.has(orderKey) || existingOrderKeys.has(comboKey)) {
+        if (!o || typeof o !== 'object') continue;
+        const orderKey = String(o.id || o.clientId || o.client_id || '');
+        const comboKey = `${o.customerName || o.customer_name || ''}_${o.productName || o.product_name || ''}_${o.totalPrice || o.total_price || o.totalAmount || o.total_amount || 0}`.toLowerCase();
+        if ((orderKey && existingOrderKeys.has(orderKey)) || (comboKey && existingOrderKeys.has(comboKey))) {
           continue; // Do not duplicate already recorded order
         }
 
-        await dataStore.createOrder({
-          store_id: defaultStore.id,
-          client_id: Number(o.id) || generateNumericId(o.customerName + o.date),
-          customer_name: o.customerName || 'Customer',
-          product_name: o.productName || 'Ordered Item',
-          product_id: o.productId ? String(o.productId) : null,
-          quantity: Number(o.quantity) || 1,
-          total_price: Number(o.totalPrice) || 0,
-          status: o.status || 'completed',
-          order_date: o.date || new Date().toISOString(),
-        });
-        existingOrderKeys.add(orderKey);
-        existingOrderKeys.add(comboKey);
+        try {
+          const normalizedDate = extractAndNormalizeOrderTimestamp(o);
+          await dataStore.createOrder({
+            store_id: defaultStore.id,
+            client_id: Number(o.id || o.clientId || o.client_id) || generateNumericId((o.customerName || o.customer_name || 'Customer') + (o.date || o.order_date || o.createdAt || '')),
+            customer_name: o.customerName || o.customer_name || 'Customer',
+            customer_email: o.customerEmail || o.customer_email || null,
+            customer_phone: o.customerPhone || o.customer_phone || o.phone || null,
+            customer_address: o.customerAddress || o.customer_address || o.address || null,
+            payment_method: o.paymentMethod || o.payment_method || null,
+            product_name: o.productName || o.product_name || 'Ordered Item',
+            product_id: o.productId || o.product_id ? String(o.productId || o.product_id) : null,
+            quantity: Number(o.quantity) || 1,
+            total_price: Number(o.totalPrice ?? o.total_price ?? o.totalAmount ?? o.total_amount ?? 0),
+            total_amount: Number(o.totalAmount ?? o.total_amount ?? o.totalPrice ?? o.total_price ?? 0),
+            items: Array.isArray(o.items) ? o.items : undefined,
+            status: o.status || 'completed',
+            order_date: normalizedDate,
+            date: normalizedDate,
+            createdAt: o.createdAt,
+            created_at: o.created_at,
+            orderDate: o.orderDate,
+            timestamp: o.timestamp,
+          });
+          if (orderKey) existingOrderKeys.add(orderKey);
+          if (comboKey) existingOrderKeys.add(comboKey);
+        } catch (orderErr: any) {
+          const safeOrderId = o.id ?? o.clientId ?? o.client_id ?? 'unknown';
+          const problematicField = o.date ?? o.order_date ?? o.time ?? 'unknown_timestamp';
+          console.warn(
+            `[SyncService] Skipping malformed order (id: ${safeOrderId}, timestamp: "${String(problematicField).slice(0, 50)}"): ${orderErr.message}`
+          );
+        }
       }
     }
 
