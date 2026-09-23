@@ -25,9 +25,13 @@ CREATE TABLE IF NOT EXISTS public.profiles (
     email TEXT NOT NULL,
     full_name TEXT,
     avatar_url TEXT,
+    role TEXT NOT NULL DEFAULT 'merchant',
     created_at TIMESTAMPTZ DEFAULT NOW(),
     updated_at TIMESTAMPTZ DEFAULT NOW()
 );
+
+-- Idempotent column migration for existing profiles table
+ALTER TABLE public.profiles ADD COLUMN IF NOT EXISTS role TEXT DEFAULT 'merchant';
 
 -- Backwards-compatibility sync table: public.users (mirrors profiles)
 CREATE TABLE IF NOT EXISTS public.users (
@@ -35,6 +39,7 @@ CREATE TABLE IF NOT EXISTS public.users (
     email TEXT NOT NULL,
     full_name TEXT,
     avatar_url TEXT,
+    role TEXT DEFAULT 'merchant',
     auth0_sub TEXT,
     created_at TIMESTAMPTZ DEFAULT NOW(),
     updated_at TIMESTAMPTZ DEFAULT NOW()
@@ -44,31 +49,35 @@ CREATE TABLE IF NOT EXISTS public.users (
 CREATE OR REPLACE FUNCTION public.handle_new_user()
 RETURNS TRIGGER AS $$
 BEGIN
-    INSERT INTO public.profiles (id, email, full_name, avatar_url)
+    INSERT INTO public.profiles (id, email, full_name, avatar_url, role)
     VALUES (
         NEW.id,
         NEW.email,
         COALESCE(NEW.raw_user_meta_data->>'full_name', NEW.raw_user_meta_data->>'name', split_part(NEW.email, '@', 1)),
-        NEW.raw_user_meta_data->>'avatar_url'
+        NEW.raw_user_meta_data->>'avatar_url',
+        COALESCE(NEW.raw_user_meta_data->>'role', 'merchant')
     )
     ON CONFLICT (id) DO UPDATE
     SET email = EXCLUDED.email,
         full_name = COALESCE(EXCLUDED.full_name, public.profiles.full_name),
         avatar_url = COALESCE(EXCLUDED.avatar_url, public.profiles.avatar_url),
+        role = COALESCE(EXCLUDED.role, public.profiles.role, 'merchant'),
         updated_at = NOW();
 
     -- Also keep public.users in sync if table exists
-    INSERT INTO public.users (id, email, full_name, avatar_url)
+    INSERT INTO public.users (id, email, full_name, avatar_url, role)
     VALUES (
         NEW.id,
         NEW.email,
         COALESCE(NEW.raw_user_meta_data->>'full_name', NEW.raw_user_meta_data->>'name', split_part(NEW.email, '@', 1)),
-        NEW.raw_user_meta_data->>'avatar_url'
+        NEW.raw_user_meta_data->>'avatar_url',
+        COALESCE(NEW.raw_user_meta_data->>'role', 'merchant')
     )
     ON CONFLICT (id) DO UPDATE
     SET email = EXCLUDED.email,
         full_name = COALESCE(EXCLUDED.full_name, public.users.full_name),
         avatar_url = COALESCE(EXCLUDED.avatar_url, public.users.avatar_url),
+        role = COALESCE(EXCLUDED.role, public.users.role, 'merchant'),
         updated_at = NOW();
 
     RETURN NEW;

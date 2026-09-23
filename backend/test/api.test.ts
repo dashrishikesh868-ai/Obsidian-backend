@@ -256,7 +256,9 @@ async function runTests() {
 
     // 10. Stock deduction verification
     await assert('10. Stock deducted atomically on order placement', async () => {
-      const res = await fetch(`${baseUrl}/api/stores/${storeId}/products`);
+      const res = await fetch(`${baseUrl}/api/stores/${storeId}/products`, {
+        headers: authHeadersUser1,
+      });
       if (res.status !== 200) throw new Error(`Expected 200, got ${res.status}`);
       const json = (await res.json()) as any;
       const product = json.products.find((p: any) => p.backendId === productId || p.id === productClientId);
@@ -1829,6 +1831,159 @@ async function runTests() {
       if (data1.path === data2.path) {
         throw new Error(`Paths collide for sequential uploads: ${data1.path}`);
       }
+    });
+
+    // ── SECTION: STRICT PER-USER DATA ISOLATION & CROSS-DEVICE PERSISTENCE ──
+
+    // Case 55: USER B cannot see USER A's store (GET /api/stores/:id -> 403 Forbidden)
+    await assert("Case 55: USER B cannot read User A's store (403 Forbidden)", async () => {
+      const res = await fetch(`${baseUrl}/api/stores/${storeId}`, {
+        headers: authHeadersUser2,
+      });
+      if (res.status !== 403) {
+        throw new Error(`Expected 403 Forbidden, got ${res.status}`);
+      }
+    });
+
+    // Case 56: USER B cannot see USER A's products (GET /api/stores/:storeId/products -> 403 Forbidden)
+    await assert("Case 56: USER B cannot read User A's products (403 Forbidden)", async () => {
+      const res = await fetch(`${baseUrl}/api/stores/${storeId}/products`, {
+        headers: authHeadersUser2,
+      });
+      if (res.status !== 403) {
+        throw new Error(`Expected 403 Forbidden, got ${res.status}`);
+      }
+    });
+
+    // Case 57: USER B cannot modify USER A's products (PUT /api/stores/:storeId/products/:productId -> 403 Forbidden)
+    await assert("Case 57: USER B cannot modify User A's products (403 Forbidden)", async () => {
+      const res = await fetch(`${baseUrl}/api/stores/${storeId}/products/${productClientId}`, {
+        method: 'PUT',
+        headers: authHeadersUser2,
+        body: JSON.stringify({
+          name: 'Hacked Hoodie by User 2',
+          price: 1,
+        }),
+      });
+      if (res.status !== 403) {
+        throw new Error(`Expected 403 Forbidden, got ${res.status}`);
+      }
+    });
+
+    // Case 58: USER B cannot delete USER A's products (DELETE /api/stores/:storeId/products/:productId -> 403 Forbidden)
+    await assert("Case 58: USER B cannot delete User A's products (403 Forbidden)", async () => {
+      const res = await fetch(`${baseUrl}/api/stores/${storeId}/products/${productClientId}`, {
+        method: 'DELETE',
+        headers: authHeadersUser2,
+      });
+      if (res.status !== 403) {
+        throw new Error(`Expected 403 Forbidden, got ${res.status}`);
+      }
+    });
+
+    // Case 59: USER B cannot see USER A's orders (GET /api/stores/:storeId/orders -> 403 Forbidden)
+    await assert("Case 59: USER B cannot read User A's orders (403 Forbidden)", async () => {
+      const res = await fetch(`${baseUrl}/api/stores/${storeId}/orders`, {
+        headers: authHeadersUser2,
+      });
+      if (res.status !== 403) {
+        throw new Error(`Expected 403 Forbidden, got ${res.status}`);
+      }
+    });
+
+    // Case 60: USER B cannot modify USER A's orders (PATCH /api/stores/:storeId/orders/:orderId/status -> 403 Forbidden)
+    await assert("Case 60: USER B cannot modify User A's orders (403 Forbidden)", async () => {
+      const res = await fetch(`${baseUrl}/api/stores/${storeId}/orders/${placedOrderClientId}/status`, {
+        method: 'PATCH',
+        headers: authHeadersUser2,
+        body: JSON.stringify({ status: 'cancelled' }),
+      });
+      if (res.status !== 403) {
+        throw new Error(`Expected 403 Forbidden, got ${res.status}`);
+      }
+    });
+
+    // Case 61: Customer cannot place order referencing product belonging to another store
+    await assert("Case 61: Order placement rejects foreign product not belonging to target store", async () => {
+      // Create user 2 store and product
+      const u2StoreRes = await fetch(`${baseUrl}/api/stores`, {
+        method: 'POST',
+        headers: authHeadersUser2,
+        body: JSON.stringify({ store_name: 'User 2 Unique Boutique' }),
+      });
+      const u2StoreData = (await u2StoreRes.json()) as any;
+      const u2StoreId = u2StoreData.store.id;
+
+      // Try placing an order in User 2's store using User 1's product
+      const resSingle = await fetch(`${baseUrl}/api/stores/${u2StoreId}/orders`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          productId: productClientId, // Belongs to User 1's store
+          customerName: 'Intruder Order',
+          quantity: 1,
+        }),
+      });
+      if (resSingle.status !== 400) {
+        throw new Error(`Expected 400 Bad Request for foreign product in single order, got ${resSingle.status}`);
+      }
+
+      // Try placing nested order in User 2's store using User 1's product
+      const resMulti = await fetch(`${baseUrl}/api/stores/${u2StoreId}/orders`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          items: [{ productId: productClientId, quantity: 1 }],
+          customerName: 'Intruder Order Multi',
+        }),
+      });
+      if (resMulti.status !== 400) {
+        throw new Error(`Expected 400 Bad Request for foreign product in multi-item order, got ${resMulti.status}`);
+      }
+    });
+
+    // Case 62: Cross-device persistence: User A logs in from another device with fresh JWT session
+    await assert("Case 62: Cross-device persistence: Fresh session on Device 2 retrieves identical user store, products, orders, and deployment", async () => {
+      // Generate a fresh session token simulating a login from Device 2
+      const freshDevice2Token = jwt.sign(
+        {
+          sub: user1Id,
+          email: user1Email,
+          user_metadata: { full_name: 'Hrishikesh Owner' },
+        },
+        jwtSecret,
+        { expiresIn: '1d' }
+      );
+
+      const device2Headers = {
+        Authorization: `Bearer ${freshDevice2Token}`,
+        Accept: 'application/json',
+      };
+
+      // 1. Account state returns exact same store ID and user ID
+      const stateRes = await fetch(`${baseUrl}/api/account/state`, { headers: device2Headers });
+      if (stateRes.status !== 200) throw new Error(`Expected 200, got ${stateRes.status}`);
+      const stateData = (await stateRes.json()) as any;
+      if (stateData.user.id !== user1Id) throw new Error(`User ID mismatch on Device 2: got ${stateData.user.id}`);
+      if (stateData.store.id !== defaultStoreId) throw new Error(`Store ID mismatch on Device 2: got ${stateData.store.id}`);
+
+      // 2. Products are accessible and match
+      const prodRes = await fetch(`${baseUrl}/api/stores/${defaultStoreId}/products`, { headers: device2Headers });
+      if (prodRes.status !== 200) throw new Error(`Expected 200, got ${prodRes.status}`);
+      const prodData = (await prodRes.json()) as any;
+      if (!prodData.products || prodData.products.length === 0) throw new Error('Products empty on Device 2');
+
+      // 3. Orders are accessible and match
+      const orderRes = await fetch(`${baseUrl}/api/stores/${defaultStoreId}/orders`, { headers: device2Headers });
+      if (orderRes.status !== 200) throw new Error(`Expected 200, got ${orderRes.status}`);
+      const orderData = (await orderRes.json()) as any;
+      if (!orderData.orders || orderData.orders.length === 0) throw new Error('Orders empty on Device 2');
+
+      // 4. Deployment status is accessible and matches
+      const depRes = await fetch(`${baseUrl}/api/stores/${defaultStoreId}/deployment-status`, { headers: device2Headers });
+      if (depRes.status !== 200) throw new Error(`Expected 200, got ${depRes.status}`);
+      const depData = (await depRes.json()) as any;
+      if (!depData.deploymentId) throw new Error('Deployment ID missing on Device 2');
     });
   } finally {
     server!.close();

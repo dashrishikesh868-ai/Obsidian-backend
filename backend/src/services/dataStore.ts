@@ -30,9 +30,11 @@ export const dataStore = {
     email: string;
     full_name?: string | null;
     avatar_url?: string | null;
+    role?: string | null;
   }): Promise<UserRecord> {
     const normalizedEmail = user.email.toLowerCase().trim();
     const effectiveId = user.id;
+    const effectiveRole = user.role || 'merchant';
 
     if (isLiveSupabaseConfigured()) {
       const client = getSupabaseClient();
@@ -41,6 +43,7 @@ export const dataStore = {
         email: normalizedEmail,
         full_name: user.full_name || null,
         avatar_url: user.avatar_url || null,
+        role: effectiveRole,
         updated_at: new Date().toISOString(),
       };
 
@@ -90,6 +93,7 @@ export const dataStore = {
         email: normalizedEmail,
         full_name: user.full_name !== undefined ? user.full_name : existing?.full_name || null,
         avatar_url: user.avatar_url !== undefined ? user.avatar_url : existing?.avatar_url || null,
+        role: user.role !== undefined ? user.role : existing?.role || effectiveRole,
         created_at: existing?.created_at || new Date().toISOString(),
         updated_at: new Date().toISOString(),
       };
@@ -102,6 +106,7 @@ export const dataStore = {
       email: normalizedEmail,
       full_name: user.full_name || null,
       avatar_url: user.avatar_url || null,
+      role: effectiveRole,
     };
   },
 
@@ -1147,6 +1152,9 @@ export const dataStore = {
       let matchedProduct: ProductRecord | null = null;
       if (rawPid !== undefined && rawPid !== null && String(rawPid).trim() !== '') {
         matchedProduct = await this.getProductByClientOrBackendId(store_id, rawPid);
+        if (!matchedProduct) {
+          throw new Error(`Product "${rawPid}" does not belong to this store or does not exist`);
+        }
       }
 
       if (matchedProduct) {

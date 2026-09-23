@@ -45,6 +45,8 @@ const productQuerySchema = z.object({
  */
 router.get(
   '/',
+  requireAuth,
+  verifyStoreOwnership,
   validateRequest({ query: productQuerySchema }),
   async (req, res, next) => {
     try {
@@ -72,6 +74,8 @@ router.get(
  */
 router.get(
   '/:productId',
+  requireAuth,
+  verifyStoreOwnership,
   async (req, res, next) => {
     try {
       const { productId, id: storeId } = req.params as { productId: string; id: string };

@@ -640,6 +640,7 @@ export const swaggerSpec = {
       get: {
         tags: ['Products'],
         summary: 'List products in store catalog',
+        security: [{ BearerAuth: [] }, { MockUserHeaders: [] }],
         parameters: [
           { name: 'id', in: 'path', required: true, schema: { type: 'string' } },
           { name: 'search', in: 'query', schema: { type: 'string' } },
@@ -708,6 +709,7 @@ export const swaggerSpec = {
       get: {
         tags: ['Products'],
         summary: 'Retrieve a single product by client numeric ID or UUID',
+        security: [{ BearerAuth: [] }, { MockUserHeaders: [] }],
         parameters: [
           { name: 'id', in: 'path', required: true, schema: { type: 'string' } },
           { name: 'productId', in: 'path', required: true, schema: { type: 'string' } },

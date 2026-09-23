@@ -222,7 +222,15 @@ router.post(
       }
 
       if (!matchedProduct) {
-        // If product id is absent or cannot be resolved, check if product name was provided directly
+        if (rawProductId !== undefined && rawProductId !== null && String(rawProductId).trim() !== '') {
+          res.status(400).json({
+            error: 'Bad Request',
+            message: 'Product does not belong to this store or does not exist.',
+          });
+          return;
+        }
+
+        // If product id is absent, check if product name was provided directly
         if (!b.productName && !b.product_name) {
           res.status(400).json({
             error: 'Bad Request',
@@ -307,6 +315,19 @@ router.post(
         res.status(400).json({
           success: false,
           error: 'INSUFFICIENT_STOCK',
+          message: err.message,
+        });
+        return;
+      }
+      if (
+        msg.toLowerCase().includes('does not belong') ||
+        msg.toLowerCase().includes('not found') ||
+        msg.toLowerCase().includes('must contain') ||
+        msg.toLowerCase().includes('quantity must be greater')
+      ) {
+        res.status(400).json({
+          success: false,
+          error: 'Bad Request',
           message: err.message,
         });
         return;
