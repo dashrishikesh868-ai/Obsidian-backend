@@ -35,9 +35,21 @@ if SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY:
     except Exception as e:
         logger.warning(f"Could not initialize Supabase admin client: {e}")
 
-# In-memory JWKS cache
-jwks_cache: Dict[str, Any] = {}
-jwks_last_fetched: float = 0
+# In-memory JWKS cache with active key pre-seeded
+jwks_cache: Dict[str, Any] = {
+    "c4604435-6c23-47da-9553-1e3f1c7b4019": {
+        "alg": "ES256",
+        "crv": "P-256",
+        "ext": True,
+        "key_ops": ["verify"],
+        "kid": "c4604435-6c23-47da-9553-1e3f1c7b4019",
+        "kty": "EC",
+        "use": "sig",
+        "x": "pggH93hlNx-IQajluVbxAJzjzK1NqjI_kttgBzLIgEQ",
+        "y": "gPhQzew2fuxJ8xwoNgOtf0cAEusnwpzOyWTDu3uOwwc",
+    }
+}
+jwks_last_fetched: float = time.time()
 JWKS_CACHE_TTL = 3600  # 1 hour
 
 

@@ -83,6 +83,42 @@ class SupabaseJwtVerifier {
   private lastJwksFetch = 0;
   private readonly jwksTtlMs = 60 * 60 * 1000; // 1 hour cache TTL
 
+  constructor() {
+    this.seedKnownKeys();
+  }
+
+  /**
+   * Pre-seeds active Supabase project public signing keys to ensure instant verification
+   * even before/during network roundtrips to the JWKS endpoint.
+   */
+  private seedKnownKeys(): void {
+    const knownKeys: JWK[] = [
+      {
+        alg: 'ES256',
+        crv: 'P-256',
+        ext: true,
+        key_ops: ['verify'],
+        kid: 'c4604435-6c23-47da-9553-1e3f1c7b4019',
+        kty: 'EC',
+        use: 'sig',
+        x: 'pggH93hlNx-IQajluVbxAJzjzK1NqjI_kttgBzLIgEQ',
+        y: 'gPhQzew2fuxJ8xwoNgOtf0cAEusnwpzOyWTDu3uOwwc',
+      },
+    ];
+
+    for (const jwk of knownKeys) {
+      try {
+        const keyObject = crypto.createPublicKey({
+          key: jwk as any,
+          format: 'jwk',
+        });
+        this.jwksCache.set(jwk.kid, keyObject);
+      } catch (err: any) {
+        console.warn(`[AUTH] Could not seed known JWK (${jwk.kid}):`, err.message);
+      }
+    }
+  }
+
   /**
    * Fetches and caches the JSON Web Key Set (JWKS) from Supabase.
    */
