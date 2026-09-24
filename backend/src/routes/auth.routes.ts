@@ -1,6 +1,5 @@
 import { Router, Request, Response } from 'express';
 import { z } from 'zod';
-import jwt from 'jsonwebtoken';
 import { randomUUID } from 'crypto';
 import { env } from '../config/env.js';
 import { requireAuth } from '../middleware/auth.js';
@@ -8,7 +7,7 @@ import { validateRequest } from '../middleware/validate.js';
 import { AuthenticatedRequest } from '../types/index.js';
 import { getSupabaseClient, getSupabaseAnonClient, isLiveSupabaseConfigured } from '../services/supabase.js';
 import { dataStore } from '../services/dataStore.js';
-import { jwtVerifier } from '../services/jwtVerifier.js';
+import { authenticateSupabaseToken, sanitizeToken } from '../services/supabaseAuth.js';
 
 const router = Router();
 
@@ -47,16 +46,14 @@ router.post(
         full_name: mockName,
       });
 
-      const secret = env.SUPABASE_JWT_SECRET || 'test_jwt_secret_key';
-      const token = jwt.sign(
-        {
+      const payload = Buffer.from(
+        JSON.stringify({
           sub: mockId,
           email,
           user_metadata: { full_name: mockName },
-        },
-        secret,
-        { expiresIn: '7d' }
-      );
+        })
+      ).toString('base64url');
+      const token = `mock.${payload}.sig`;
 
       res.status(201).json({
         message: 'Registration successful',
@@ -141,78 +138,23 @@ router.post(
   '/login',
   validateRequest({ body: loginSchema }),
   async (req: Request, res: Response): Promise<void> => {
-    const authHeader = req.headers.authorization;
-    const hasAuthHeader = Boolean(authHeader && authHeader.startsWith('Bearer '));
-    const bearerToken = hasAuthHeader ? authHeader!.split(' ')[1]?.trim() : undefined;
-    const bodyToken = req.body?.access_token || req.body?.token;
-    const token = bearerToken || bodyToken;
-
     const email = req.body?.email ? String(req.body.email).trim().toLowerCase() : undefined;
     const password = req.body?.password;
 
-    // TASK 8: Diagnostic logging (NEVER log passwords, access tokens, refresh tokens, or secrets!)
+    const authHeader = req.headers.authorization;
+    const hasAuthHeader = Boolean(authHeader && authHeader.startsWith('Bearer '));
+    const rawBearerToken = hasAuthHeader ? authHeader!.split(' ')[1]?.trim() : undefined;
+    const bearerToken = sanitizeToken(rawBearerToken);
+    const bodyToken = sanitizeToken(req.body?.access_token || req.body?.token);
+    const token = bearerToken || bodyToken;
+
+    // Diagnostic logging (NEVER log passwords, access tokens, refresh tokens, or secrets!)
     console.log(
-      `[AUTH] /api/auth/login request: hasAuthHeader=${hasAuthHeader}, hasBodyToken=${Boolean(bodyToken)}, hasEmail=${Boolean(email)}`
+      `[AUTH] /api/auth/login request: hasAuthHeader=${Boolean(bearerToken)}, hasBodyToken=${Boolean(bodyToken)}, hasEmail=${Boolean(email)}`
     );
 
     // ------------------------------------------------------------------------
-    // CASE 1: Supabase Access Token Authentication (Header or Body)
-    // ------------------------------------------------------------------------
-    if (token) {
-      let authUser: any = null;
-      try {
-        authUser = await jwtVerifier.verifyToken(token);
-      } catch (err: any) {
-        console.log(`[AUTH] Token validation failed: ${err.message}`);
-        res.status(401).json({
-          error: 'Unauthorized',
-          message: err.message || 'Invalid or expired Supabase authentication token.',
-        });
-        return;
-      }
-
-      const authUid = authUser.id;
-      console.log(`[AUTH] Token validated successfully for auth.uid: ${authUid}`);
-
-      const fullName =
-        (authUser.user_metadata?.full_name as string) ||
-        (authUser.user_metadata?.name as string) ||
-        authUser.email?.split('@')[0] ||
-        'Obsidian User';
-
-      try {
-        const dbUser = await dataStore.upsertUser({
-          id: authUid,
-          email: authUser.email || `${authUid}@supabase.user`,
-          full_name: fullName,
-          avatar_url: authUser.user_metadata?.avatar_url || null,
-        });
-
-        console.log(`[AUTH] User account synchronized for auth.uid: ${authUid}`);
-
-        res.status(200).json({
-          message: 'Login successful',
-          user: dbUser,
-          token,
-          session: {
-            access_token: token,
-            token_type: 'bearer',
-            user: dbUser,
-          },
-        });
-        return;
-      } catch (dbErr: any) {
-        console.error(`[AUTH] Database error during token login: ${dbErr.message}`);
-        res.status(500).json({
-          error: 'Internal Server Error',
-          message: 'Failed to synchronize user account data.',
-        });
-        return;
-      }
-    }
-
-    // ------------------------------------------------------------------------
-    // CASE 2: Email & Password Credentials Login
+    // CASE 1: Email & Password Credentials Login (Highest Priority)
     // ------------------------------------------------------------------------
     if (email && password) {
       if (!isLiveSupabaseConfigured()) {
@@ -226,16 +168,14 @@ router.post(
           full_name: mockName,
         });
 
-        const secret = env.SUPABASE_JWT_SECRET || 'test_jwt_secret_key';
-        const testToken = jwt.sign(
-          {
+        const payload = Buffer.from(
+          JSON.stringify({
             sub: mockId,
             email,
             user_metadata: { full_name: mockName },
-          },
-          secret,
-          { expiresIn: '7d' }
-        );
+          })
+        ).toString('base64url');
+        const testToken = `mock.${payload}.sig`;
 
         console.log(`[AUTH] Offline/test login successful for user: ${mockId}`);
         res.status(200).json({
@@ -307,6 +247,62 @@ router.post(
         res.status(500).json({
           error: 'Login Error',
           message: err.message || 'An unexpected error occurred during login.',
+        });
+        return;
+      }
+    }
+
+    // ------------------------------------------------------------------------
+    // CASE 2: Supabase Access Token / Session Authentication (when no email/pwd)
+    // ------------------------------------------------------------------------
+    if (token) {
+      let authUser: any = null;
+      try {
+        authUser = await authenticateSupabaseToken(token);
+      } catch (err: any) {
+        console.log(`[AUTH] Token validation failed: ${err.message}`);
+        res.status(401).json({
+          error: 'Unauthorized',
+          message: err.message || 'Invalid or expired Supabase authentication token.',
+        });
+        return;
+      }
+
+      const authUid = authUser.id;
+      console.log(`[AUTH] Token validated successfully for auth.uid: ${authUid}`);
+
+      const fullName =
+        (authUser.user_metadata?.full_name as string) ||
+        (authUser.user_metadata?.name as string) ||
+        authUser.email?.split('@')[0] ||
+        'Obsidian User';
+
+      try {
+        const dbUser = await dataStore.upsertUser({
+          id: authUid,
+          email: authUser.email || `${authUid}@supabase.user`,
+          full_name: fullName,
+          avatar_url: authUser.user_metadata?.avatar_url || null,
+        });
+
+        console.log(`[AUTH] User account synchronized for auth.uid: ${authUid}`);
+
+        res.status(200).json({
+          message: 'Login successful',
+          user: dbUser,
+          token,
+          session: {
+            access_token: token,
+            token_type: 'bearer',
+            user: dbUser,
+          },
+        });
+        return;
+      } catch (dbErr: any) {
+        console.error(`[AUTH] Database error during token login: ${dbErr.message}`);
+        res.status(500).json({
+          error: 'Internal Server Error',
+          message: 'Failed to synchronize user account data.',
         });
         return;
       }

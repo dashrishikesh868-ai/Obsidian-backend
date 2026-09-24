@@ -6,6 +6,7 @@ export const generalRateLimiter = rateLimit({
   standardHeaders: true,
   legacyHeaders: false,
   skip: () => process.env.NODE_ENV === 'test',
+  validate: { xForwardedForHeader: false },
   message: {
     error: 'Too Many Requests',
     message: 'Too many requests from this IP, please try again after 15 minutes.',
@@ -18,6 +19,7 @@ export const deployRateLimiter = rateLimit({
   standardHeaders: true,
   legacyHeaders: false,
   skip: () => process.env.NODE_ENV === 'test',
+  validate: { xForwardedForHeader: false },
   message: {
     error: 'Too Many Requests',
     message: 'Rate limit exceeded: maximum 5 deployments allowed per hour.',

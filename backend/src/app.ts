@@ -25,6 +25,9 @@ import { getSupabaseClient, isLiveSupabaseConfigured } from './services/supabase
 export function createApp(): Express {
   const app = express();
 
+  // Trust first proxy hop (Render, Vercel, Cloudflare) for accurate client IP and express-rate-limit
+  app.set('trust proxy', 1);
+
   // Initialize Supabase Storage bucket verification in background
   if (env.NODE_ENV !== 'test') {
     storageBootstrap.ensureBucketExists().catch((err) => {
@@ -128,7 +131,7 @@ export function createApp(): Express {
 
     res.status(200).json({
       status: 'ok',
-      service: 'obsidian-fastapi',
+      service: 'obsidian-backend',
       database: dbStatus,
       timestamp: new Date().toISOString(),
       environment: env.NODE_ENV,

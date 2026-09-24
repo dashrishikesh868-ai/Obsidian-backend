@@ -1,21 +1,20 @@
 import { Response, NextFunction } from 'express';
-import jwt from 'jsonwebtoken';
 import { env } from '../config/env.js';
 import { AuthenticatedRequest, UserRecord } from '../types/index.js';
 import { dataStore } from '../services/dataStore.js';
 import { getSupabaseClient, isLiveSupabaseConfigured } from '../services/supabase.js';
-import { jwtVerifier, sanitizeToken } from '../services/jwtVerifier.js';
+import { authenticateSupabaseToken, sanitizeToken } from '../services/supabaseAuth.js';
 
 /**
  * Centralized Authentication Middleware with Cross-Device Fallback Identity.
  * 
  * Priority:
- * 1. Supabase JWT from `Authorization: Bearer <token>`
- *    - Cryptographically verified via Supabase Auth (getUser) or SUPABASE_JWT_SECRET.
+ * 1. Supabase Auth via `Authorization: Bearer <token>`
+ *    - Authenticated via Supabase Auth (supabase.auth.getUser).
  *    - Authenticated Supabase user profile synchronized into the database.
  * 
  * 2. Fallback Identity Headers (`x-user-id`, `x-user-email`, `x-user-name`)
- *    - Active when JWT is missing, expired, or invalid.
+ *    - Active when token is missing, expired, or invalid.
  *    - Prefer x-user-id when available, otherwise x-user-email.
  *    - Strictly verified against existing users/profiles in the database.
  *    - Resolves internal user & store ownership without allowing arbitrary store access.
@@ -30,14 +29,14 @@ export const requireAuth = async (
     let authUser: any = null;
 
     // ------------------------------------------------------------------------
-    // PRIORITY 1: Supabase JWT from Authorization: Bearer <token>
+    // PRIORITY 1: Supabase Auth from Authorization: Bearer <token>
     // ------------------------------------------------------------------------
     if (authHeader && authHeader.startsWith('Bearer ')) {
       const rawToken = authHeader.split(' ')[1];
       const token = sanitizeToken(rawToken);
       if (token) {
         try {
-          authUser = await jwtVerifier.verifyToken(token);
+          authUser = await authenticateSupabaseToken(token);
         } catch (err: any) {
           console.log(`[AUTH] Bearer token verification failed: ${err.message}`);
           res.status(401).json({
@@ -55,7 +54,7 @@ export const requireAuth = async (
       }
     }
 
-    // If valid Supabase JWT was verified, synchronize profile and continue
+    // If valid Supabase user was authenticated, synchronize profile and continue
     if (authUser) {
       const userId = authUser.id;
       const email = authUser.email || `${userId}@supabase.user`;
@@ -81,13 +80,13 @@ export const requireAuth = async (
           name: fullName || undefined,
           picture: avatarUrl || undefined,
           user: authUser,
-          auth_method: 'JWT',
+          auth_method: 'SupabaseAuth',
         },
       };
 
       // Development-only logging (never log secrets, passwords, or tokens)
       if (env.NODE_ENV !== 'production') {
-        console.log(`[AUTH] Method: JWT | User: ${userId} | Path: ${req.originalUrl || req.path}`);
+        console.log(`[AUTH] Method: SupabaseAuth | User: ${userId} | Path: ${req.originalUrl || req.path}`);
       }
 
       next();
