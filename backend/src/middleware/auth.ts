@@ -26,19 +26,25 @@ export const requireAuth = async (
 ): Promise<void> => {
   try {
     const authHeader = req.headers.authorization;
+    const queryToken = (req.query?.token || req.query?.access_token) as string | undefined;
     let authUser: any = null;
 
     // ------------------------------------------------------------------------
-    // PRIORITY 1: Supabase Auth from Authorization: Bearer <token>
+    // PRIORITY 1: Supabase Auth from Authorization: Bearer <token> or ?token=...
+    // (Query param support is essential for EventSource / SSE which cannot send custom headers)
     // ------------------------------------------------------------------------
-    if (authHeader && authHeader.startsWith('Bearer ')) {
-      const rawToken = authHeader.split(' ')[1];
+    const hasBearerHeader = Boolean(authHeader && authHeader.startsWith('Bearer '));
+    const rawToken = hasBearerHeader
+      ? authHeader!.split(' ')[1]
+      : queryToken;
+
+    if (hasBearerHeader || queryToken) {
       const token = sanitizeToken(rawToken);
       if (token) {
         try {
           authUser = await authenticateSupabaseToken(token);
         } catch (err: any) {
-          console.log(`[AUTH] Bearer token verification failed: ${err.message}`);
+          console.log(`[AUTH] Token verification failed: ${err.message}`);
           res.status(401).json({
             error: 'Unauthorized',
             message: 'Invalid or expired Supabase authentication token.',
